@@ -53,12 +53,30 @@ def _color(hex_or_rgb):
     return tuple(hex_or_rgb)
 
 
+# Node classes drawn as variable-size rectangles rather than Shape Palette outlines.
+# NetworkShapeNodeShape scales a fixed-aspect node shape instead of filling rect,
+# so these need NetworkShapeBox (matching Houdini's nodegraph.py).
+_BOX_NODES = tuple(c for c in (
+    getattr(hou, name, None)
+    for name in ("CopNode", "Cop2Node", "VopNode", "ShopNode", "UniNode")
+) if c is not None)
+
+
+def _show_node_shapes(editor):
+    try:
+        import nodegraphprefs
+        return nodegraphprefs.showNodeShapes(editor)
+    except (ImportError, hou.Error):
+        return True
+
+
 def _shapes(editor):
     """The shapes for ``editor``: none unless it shows the lesson's network."""
     network = _state["network"]
     if not network or _state["hidden"] or editor.pwd() is None or editor.pwd().path() != network:
         return []
     parent = editor.pwd()
+    use_shapes = _show_node_shapes(editor)
     shapes = []
     for name, rgb, alpha, fill, pad in _state["marks"]:
         node = parent.node(name)
@@ -68,9 +86,13 @@ def _shapes(editor):
         if pad:
             rect = hou.BoundingRect(rect.min()[0] - pad, rect.min()[1] - pad,
                                     rect.max()[0] + pad, rect.max()[1] + pad)
-        shape = node.userData("nodeshape") or node.type().defaultShape() or "rect"
-        shapes.append(hou.NetworkShapeNodeShape(rect, shape, hou.Color(rgb), alpha,
-                                                fill=fill, screen_space=False))
+        if not use_shapes or isinstance(node, _BOX_NODES):
+            shapes.append(hou.NetworkShapeBox(rect, hou.Color(rgb), alpha,
+                                              fill=fill, screen_space=False))
+        else:
+            shape = node.userData("nodeshape") or node.type().defaultShape() or "rect"
+            shapes.append(hou.NetworkShapeNodeShape(rect, shape, hou.Color(rgb), alpha,
+                                                    fill=fill, screen_space=False))
     return shapes
 
 
