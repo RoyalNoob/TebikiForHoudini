@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.venv/
+*.hip.bak
+backup/
+*.hiplc
+*.hipnc
+.claude/settings.local.json
+dist/

@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "network": "/obj/wedge_collect",
+  "source": {"hip": "scene.hip"},
+  "title": "Wedge and collect in TOPs",
+  "topic": "PDG / TOPs",
+  "intro": "A small TOP network. One work item becomes four variants with a Wedge, each variant gets a name, and a Wait for All collects them into one partition.\n\nTebiki never cooks a TOP network: it only reads the work items that are there. A saved scene has none, so **cook the network in Houdini first** (Cook Output Node on `collect`), then open the view again.\n\nFor TOP nodes, Tebiki shows the work items and their states, and marks the attributes each node adds (**+**) or removes (**−**). Click a node to see its work items and their attribute values.",
+  "groups": [
+    {"id": "make-variants", "title": "1. Make variants",
+     "nodes": ["start", "wedge", "label"],
+     "source": "networkbox", "status": "accepted"},
+    {"id": "collect", "title": "2. Collect",
+     "nodes": ["collect"],
+     "source": "networkbox", "status": "accepted"}
+  ],
+  "steps": [
+    {"id": "one-item-to-start", "group": "make-variants", "title": "One work item to start",
+     "nodes": ["start"],
+     "body": "`start` is a **Generic Generator** that makes one work item. It does no work; it gives the next node something to start from.\n\nIf the view shows 0 items, cook the network in Houdini first.",
+     "links": [{"label": "Generic Generator", "help": "/nodes/top/genericgenerator"}]},
+    {"id": "wedge-makes-variants", "group": "make-variants", "title": "A wedge makes variants",
+     "nodes": ["wedge"],
+     "body": "`wedge` makes several work items from each input item, and gives each one a different `scale`. It also adds bookkeeping attributes such as `wedgeindex`.\n\nClick the node and compare `scale` across its work items.",
+     "links": [{"label": "Wedge", "help": "/nodes/top/wedge"}],
+     "question": "Each work item lists `from start_1`. What does that tell you about how the items relate?",
+     "notes": "All four items depend on the same upstream item: the wedge split one item into several. Each wedge item has one parent.",
+     "experiment": {"kind": "parm", "node": "wedge", "parm": "wedgecount", "from": 4, "to": 8,
+                    "predict": "Set the wedge count to 8, then cook the network. How many items will `wedge` have, and what will `partitionsize` be on `collect`?"}},
+    {"id": "name-each-variant", "group": "make-variants", "title": "Name each variant",
+     "nodes": ["label"],
+     "body": "`label` is an **Attribute Create**. It adds a string attribute `variant`, built from each item's `wedgeindex`: `variant_0`, `variant_1` and so on.",
+     "links": [{"label": "Attribute Create", "help": "/nodes/top/attributecreate"}],
+     "question": "`label` has as many items as `wedge`. Why?",
+     "notes": "Attribute Create makes one work item for each input item: it changes attributes, it does not split or merge items."},
+    {"id": "collect-into-a-partition", "group": "collect", "title": "Collect into a partition",
+     "nodes": ["collect"],
+     "body": "`collect` is a **Wait for All**. It makes one **partition**: a work item that waits for all the items above it. It adds `partitionsize`, the number of items it collected.",
+     "links": [{"label": "Wait for All", "help": "/nodes/top/waitforall"}],
+     "question": "Why would a pipeline wait for all variants before the next step?",
+     "notes": "A step that needs every result at once, such as a contact sheet of all variants or a report that compares them, can only start when the last variant is done."}
+  ]
+}

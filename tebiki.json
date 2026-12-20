@@ -1,0 +1,9 @@
+{
+  "comment": "Tebiki package. $HOUDINI_PACKAGE_PATH is the folder of this file, so it needs no editing. Load it from a packages folder through a pointer file (see packaging/tebiki.json) or with HOUDINI_PACKAGE_DIR set to this folder.",
+  "enable": "houdini_version >= '22.0'",
+  "env": [
+    {"TEBIKI": "$HOUDINI_PACKAGE_PATH"},
+    {"PYTHONPATH": {"value": "$TEBIKI/python", "method": "prepend"}}
+  ],
+  "path": "$TEBIKI"
+}

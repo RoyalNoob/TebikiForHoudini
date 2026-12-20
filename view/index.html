@@ -1,0 +1,1189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tebiki</title>
+<style>
+:root {
+  --bg: #f6f5f2; --panel: #ffffff; --ink: #1f1f1f; --muted: #6b6b6b; --line: #d8d6d0;
+  --wire: #8a8a8a; --wire-cross: #cfccc5; --group: #e9eef7; --group-edge: #7b93c4; --node: #ffffff; --node-edge: #9a9a9a;
+  --accent: #2f6fd6; --add: #1d8a4a; --remove: #c0392b; --bypass: #a87b00; --display: #0f8f8a;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #1b1c1e; --panel: #232427; --ink: #e8e8e8; --muted: #9a9a9a; --line: #3a3b3f;
+    --wire: #8c8c8c; --wire-cross: #45464b; --group: #26303f; --group-edge: #6f8bc7; --node: #2c2d31; --node-edge: #6c6c6c;
+    --accent: #6ea0ff; --add: #4cc47f; --remove: #ff7b6b; --bypass: #e8c04a; --display: #3cc7c2;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #1b1c1e; --panel: #232427; --ink: #e8e8e8; --muted: #9a9a9a; --line: #3a3b3f;
+  --wire: #8c8c8c; --wire-cross: #45464b; --group: #26303f; --group-edge: #6f8bc7; --node: #2c2d31; --node-edge: #6c6c6c;
+  --accent: #6ea0ff; --add: #4cc47f; --remove: #ff7b6b; --bypass: #e8c04a; --display: #3cc7c2;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--bg); color: var(--ink); font: 13px/1.45 system-ui, "Segoe UI", sans-serif;
+       display: grid; grid-template-rows: auto 1fr; }
+header { display: flex; gap: 12px; align-items: baseline; padding: 8px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+header h1 { font-size: 15px; margin: 0; }
+header .meta { color: var(--muted); }
+header .warn { color: var(--remove); }
+header #collapse { margin-left: auto; }
+header #my-progress { margin-left: auto; color: var(--accent); }
+header #my-progress:not([hidden]) + #collapse { margin-left: 0; }
+#exp-bar { display: none; gap: 8px; align-items: center; padding: 2px 8px; border-radius: 4px;
+           background: color-mix(in srgb, var(--bypass) 22%, var(--panel)); border: 1px solid var(--bypass); }
+#exp-bar.on { display: inline-flex; }
+.exp textarea { width: 100%; font: inherit; }
+main { position: relative; display: grid; grid-template-columns: 1fr 6px var(--side-w, 50%); min-height: 0; }
+#splitter { cursor: col-resize; background: var(--line); opacity: .5; touch-action: none; }
+#splitter:hover, #splitter:focus-visible, body.resizing #splitter { opacity: 1; background: var(--accent); outline: none; }
+body.resizing { cursor: col-resize; user-select: none; -webkit-user-select: none; }
+@media (max-width: 720px) { main { grid-template-columns: 1fr; grid-template-rows: 1fr auto; } #splitter { display: none; } }
+/* Layout B: the graph is Houdini's own network editor; the page is the panel alone. */
+body.layout-b main { grid-template-columns: 1fr; }
+body.layout-b #graph, body.layout-b #zoom, body.layout-b #splitter { display: none; }
+#layout { display: none; }
+body.live #layout { display: inline-block; }
+#graph { width: 100%; height: 100%; min-height: 320px; cursor: grab; touch-action: none;
+         user-select: none; -webkit-user-select: none; }
+body.dragging { user-select: none; -webkit-user-select: none; cursor: grabbing; }
+.node.hl { stroke: var(--accent); stroke-width: 3; fill: color-mix(in srgb, var(--accent) 18%, var(--node)); }
+aside h3 { font-size: 13px; margin: 12px 0 4px; }
+aside code { background: var(--bg); padding: 0 3px; border-radius: 3px; }
+pre.code { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 4px 0;
+  max-height: 22em; overflow: auto; font: 12px/1.45 ui-monospace, Consolas, monospace; tab-size: 4; margin: 4px 0 10px; }
+pre.code span { display: block; padding: 0 8px 0 0; white-space: pre; }
+pre.code i { display: inline-block; width: 3.2em; padding-right: 0.8em; text-align: right; color: var(--muted);
+  font-style: normal; user-select: none; }
+pre.code span.hl { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+pre.code span.hl i { color: var(--ink); font-weight: 600; }
+ul.vals { margin-top: 2px; }
+aside a { color: var(--accent); }
+#zoom { position: absolute; top: 8px; left: 8px; display: flex; gap: 4px; }
+#zoom button { min-width: 28px; }
+.ctx { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-top: 8px; }
+.tour-nav { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 4px 0 8px; }
+.tour-nav button[disabled] { opacity: .4; cursor: default; }
+.q { border-left: 3px solid var(--accent); padding-left: 8px; margin: 8px 0; }
+.exp { border-left: 3px solid var(--add); padding-left: 8px; margin: 8px 0; }
+details summary { cursor: pointer; color: var(--accent); }
+.glist { list-style: none; padding: 0; }
+.glist button { width: 100%; text-align: left; margin: 2px 0; }
+aside { background: var(--panel); border-left: 1px solid var(--line); padding: 12px 16px; overflow: auto; }
+aside h2 { font-size: 14px; margin: 0 0 4px; }
+aside .muted { color: var(--muted); }
+aside ul { margin: 4px 0 8px; padding-left: 18px; }
+.add { color: var(--add); } .rem { color: var(--remove); }
+button { font: inherit; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px; cursor: pointer; }
+svg text { fill: var(--ink); font-size: 11px; pointer-events: none; }
+.g-shape { cursor: pointer; }
+/* Each group has its own color (--gc), so the pieces of one group read as one. */
+.g-edge { fill: none; stroke: var(--gc, var(--group-edge)); stroke-width: 3; }
+.g-fill { fill: color-mix(in srgb, var(--gc, var(--group-edge)) 22%, var(--bg)); stroke: none; }
+.g-shape.open .g-fill { fill: color-mix(in srgb, var(--gc, var(--group-edge)) 8%, var(--bg)); }
+.g-title { fill: var(--gc, var(--ink)); }
+.gdot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.g-shape.hover .g-edge { stroke: var(--accent); stroke-width: 5; }
+.g-shape.dim, .g-title.dim { opacity: .35; }
+.g-shape.dim.hover { opacity: .8; }
+.g-title { font-weight: 600; font-size: 12px; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; stroke-linejoin: round; }
+.node { fill: var(--node); stroke: var(--node-edge); cursor: pointer; }
+.node.sel { stroke: var(--ink); stroke-width: 3; }
+.node.bypass { stroke: var(--bypass); stroke-width: 2.5; }
+.g-shape.draft .g-edge { stroke-opacity: .5; }
+.g-shape.draft .g-fill { fill: color-mix(in srgb, var(--gc, var(--group-edge)) 10%, var(--bg)); }
+.node:focus, .g-shape:focus { outline: none; }
+.node:focus-visible { stroke: var(--accent); stroke-width: 3; }
+.g-shape:focus-visible .g-edge { stroke: var(--accent); stroke-width: 5; }
+#graph.far .node-label, #graph.far .badge-add, #graph.far .badge-rem, #graph.far .count { display: none; }
+.flag-display { fill: var(--display); }
+.wire { stroke: var(--wire); stroke-width: 1.5; fill: none; }
+.wire.group { stroke-width: 2.5; }
+.wire.cross { stroke: var(--wire-cross); }
+.wire.io { stroke: var(--gc); stroke-width: 2.5; }
+.badge-add { fill: var(--add); } .badge-rem { fill: var(--remove); } .badge-mov { fill: var(--muted); }
+#graph.far .badge-mov { display: none; }
+.mov { color: var(--muted); }
+.count { fill: var(--muted); }
+/* Progress (live view only) */
+.levels { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 12px 0 4px; padding-top: 8px; border-top: 1px solid var(--line); }
+.levels button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--panel); }
+.mark { color: var(--accent); }
+.marks { display: flex; flex-wrap: wrap; gap: 2px; margin: 0 0 8px; }
+.marks button { padding: 0 5px; }
+.marks button.cur { border-color: var(--accent); }
+.banner { border: 1px solid var(--bypass); background: color-mix(in srgb, var(--bypass) 15%, var(--panel)); padding: 6px 8px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Tebiki</h1>
+  <span class="meta" id="meta"></span>
+  <span class="warn" id="warn"></span>
+  <span id="exp-bar" role="status"><b>Experiment running</b> <span id="exp-bar-text"></span>
+    <button type="button" id="exp-bar-go">Go to step</button> <button type="button" id="exp-bar-restore">Restore</button></span>
+  <a id="my-progress" href="overview" hidden title="Your progress in all lessons">My progress</a>
+  <button id="frame-group-b" type="button" hidden title="Frame the open group in the network editor (G)">Group</button>
+  <button id="layout" type="button" title="Layout B marks the lesson on Houdini's network editor instead of drawing the graph here">Layout B</button>
+  <button id="collapse" type="button" title="Collapse all groups and show the lesson overview">Overview</button>
+</header>
+<main>
+  <svg id="graph" role="group" aria-label="Network view. Tab to a group or node, Enter to open it."></svg>
+  <div id="zoom"><button type="button" id="zoom-in" title="Zoom in (+)" aria-label="Zoom in">+</button><button type="button" id="zoom-out" title="Zoom out (−)" aria-label="Zoom out">−</button><button type="button" id="zoom-group" title="Frame the open group (G)">Group</button><button type="button" id="zoom-fit" title="Fit all (F)">Fit</button></div>
+  <div id="splitter" role="separator" aria-orientation="vertical" aria-label="Resize the side panel" tabindex="0" title="Drag to resize. Double-click to reset to half the width."></div>
+  <aside id="info"><p class="muted">Click a group to expand it. Click a node to see its attributes.</p></aside>
+</main>
+<script>
+/* Data: window.TEBIKI_DATA = {export, lesson?, warnings?} (inlined by tebiki.view.build),
+   or fetched from ./data.json (served by hwebserver). */
+(function () {
+  "use strict";
+  const SCALE = 70;            // px per Houdini network unit
+  const NODE_W = 1.0, NODE_H = 0.3;   // approximate node size in network units
+  const SVGNS = "http://www.w3.org/2000/svg";
+  const svg = document.getElementById("graph");
+  const info = document.getElementById("info");
+  let data, nodes, groups, groupOf, openGroup = null, selected = null, highlight = new Set(), hoverGroup = null;
+  let view = {x: 0, y: 0, k: 1};
+
+  function el(name, attrs, parent) {
+    const e = document.createElementNS(SVGNS, name);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c])); }
+
+  // Houdini: y up, position = lower-left corner. Screen: y down.
+  function nodeRect(n) {
+    return {x: n.position[0] * SCALE, y: -(n.position[1] + NODE_H) * SCALE, w: NODE_W * SCALE, h: NODE_H * SCALE};
+  }
+  function center(r) { return {x: r.x + r.w / 2, y: r.y + r.h / 2}; }
+
+  function buildGroups() {
+    const exp = data.export, lesson = data.lesson;
+    nodes = {};
+    exp.nodes.forEach(n => { nodes[n.name] = n; });
+    groups = [];
+    if (lesson && lesson.groups && lesson.groups.length) {
+      lesson.groups.forEach(g => groups.push({id: g.id, title: g.title, nodes: g.nodes.filter(n => nodes[n]), status: g.status}));
+    } else {
+      exp.boxes.forEach(b => groups.push({id: b.name, title: b.comment || b.name, nodes: b.nodes.filter(n => nodes[n]), status: "accepted"}));
+    }
+    groupOf = {};
+    groups.forEach(g => g.nodes.forEach(n => { groupOf[n] = g.id; }));
+    // A group is drawn as the union of one padded cell per member node, not as one
+    // bounding box: groups whose nodes interleave in the real layout then do not cover
+    // each other. The bounding box (g.rect) is kept for framing.
+    const PAD_X = 0.3 * SCALE, PAD_TOP = 0.45 * SCALE, PAD_BOTTOM = 0.4 * SCALE;
+    // Mid-tone colors that read on both the light and the dark background.
+    const PALETTE = ["#4e79a7", "#f28e2b", "#59a14f", "#e15759", "#b07aa1", "#76b7b2", "#d4a72c", "#9c755f"];
+    groups.forEach((g, i) => {
+      g.color = PALETTE[i % PALETTE.length];
+      g.cells = {};
+      g.nodes.forEach(n => {
+        const r = nodeRect(nodes[n]);
+        g.cells[n] = {x: r.x - PAD_X, y: r.y - PAD_TOP, w: r.w + PAD_X * 2, h: r.h + PAD_TOP + PAD_BOTTOM};
+      });
+      const rs = Object.values(g.cells);
+      const x0 = Math.min(...rs.map(r => r.x)), y0 = Math.min(...rs.map(r => r.y));
+      g.rect = {x: x0, y: y0, w: Math.max(...rs.map(r => r.x + r.w)) - x0, h: Math.max(...rs.map(r => r.y + r.h)) - y0};
+      // The title sits on the top cell (the leftmost one when several are at the top).
+      g.labelCell = rs.slice().sort((a, b) => (a.y - b.y) || (a.x - b.x))[0];
+    });
+    groups = groups.filter(g => g.nodes.length);
+  }
+
+  // Where a node is drawn now: itself, or its cell in its collapsed group.
+  function anchor(name) {
+    const gid = groupOf[name];
+    if (gid && gid !== openGroup) return {kind: "group", id: gid, rect: groups.find(g => g.id === gid).cells[name]};
+    return {kind: "node", id: name, rect: nodeRect(nodes[name])};
+  }
+
+  // Click cycling: a second click at the same place picks the next group under the pointer.
+  let lastPick = null;
+  function groupsAt(x, y) {
+    const ids = [];
+    document.elementsFromPoint(x, y).forEach(e => {
+      const gEl = e.closest && e.closest(".g-shape");
+      if (gEl && !ids.includes(gEl.dataset.group)) ids.push(gEl.dataset.group);
+    });
+    return ids;
+  }
+  function pickGroup(ev, fallbackId) {
+    const ids = groupsAt(ev.clientX, ev.clientY);
+    if (!ids.length) return fallbackId;
+    const same = lastPick && Math.hypot(ev.clientX - lastPick.x, ev.clientY - lastPick.y) < 6;
+    const id = same && ids.length > 1 ? ids[(ids.indexOf(lastPick.id) + 1) % ids.length] : ids[0];
+    lastPick = {x: ev.clientX, y: ev.clientY, id};
+    return id;
+  }
+
+  // From the bottom of the source to the top of the target, like the network editor.
+  function wireCurve(a, b) {
+    const s = {x: a.x + a.w / 2, y: a.y + a.h}, t = {x: b.x + b.w / 2, y: b.y};
+    const dy = Math.max(30, Math.abs(t.y - s.y) / 2);
+    return [s, {x: s.x, y: s.y + dy}, {x: t.x, y: t.y - dy}, t];
+  }
+  function wirePath(a, b) {
+    const [s, c1, c2, t] = wireCurve(a, b);
+    return `M${s.x},${s.y} C${c1.x},${c1.y} ${c2.x},${c2.y} ${t.x},${t.y}`;
+  }
+
+  // True when the wire passes over a cell of a group other than ``own`` (sampled along the curve).
+  function crossesOther(curve, own) {
+    const [p0, p1, p2, p3] = curve;
+    for (let i = 1; i < 24; i++) {
+      const t = i / 24, u = 1 - t;
+      const x = u*u*u*p0.x + 3*u*u*t*p1.x + 3*u*t*t*p2.x + t*t*t*p3.x;
+      const y = u*u*u*p0.y + 3*u*u*t*p1.y + 3*u*t*t*p2.y + t*t*t*p3.y;
+      for (const g of groups) {
+        if (own.has(g.id)) continue;
+        for (const c of Object.values(g.cells))
+          if (x > c.x && x < c.x + c.w && y > c.y && y < c.y + c.h) return true;
+      }
+    }
+    return false;
+  }
+
+  function attrDelta(n) {
+    const st = n.attributes;
+    if (!st || st.error) return null;
+    // A COP node: its type or resolution changes against its first input.
+    if (st.kind === "cop") return {add: [], rem: [], moved: [], dropped: [], changes: st.changes, st};
+    // A LOP node: prims added, removed and modified, shown by their last name.
+    const leaf = p => (p.path || p).split("/").pop();
+    if (st.kind === "top") return {add: st.added, rem: st.removed, moved: [], dropped: [], st};
+    if (st.kind === "lop") return {add: st.added.map(leaf), rem: st.removed.map(leaf), moved: [], dropped: [],
+                                   changes: st.modified.map(leaf), st};
+    // An attribute removed from one class and added on another moved class
+    // (vertex N -> point N): show it once as a move, not as a remove and an add.
+    const add = [], rem = [], moved = [], dropped = [];
+    const ra = st.removed.attributes, aa = st.added.attributes;
+    const movedFrom = {};   // "cls:name" handled as a move
+    for (const from in ra) ra[from].forEach(a => {
+      for (const to in aa) if (to !== from && aa[to].includes(a) && !movedFrom[to + ":" + a]) {
+        moved.push(`${a}: ${from} → ${to}`);
+        movedFrom[from + ":" + a] = movedFrom[to + ":" + a] = true;
+        return;
+      }
+    });
+    for (const cls in aa) aa[cls].forEach(a => { if (!movedFrom[cls + ":" + a]) add.push(a); });
+    for (const cls in ra) ra[cls].forEach(a => { if (!movedFrom[cls + ":" + a]) rem.push(a); });
+    for (const cls in st.added.groups) st.added.groups[cls].forEach(a => add.push("@" + a));
+    // A group whose elements are all gone was not deleted on purpose: say why it went.
+    const gone = {prim: st.prims === 0, point: st.points === 0, vertex: st.vertices === 0, edge: st.prims === 0};
+    for (const cls in st.removed.groups) st.removed.groups[cls].forEach(a => {
+      if (gone[cls]) dropped.push(`@${a} (no ${cls}s left)`); else rem.push("@" + a);
+    });
+    return {add, rem, moved, dropped, st};
+  }
+
+  // The short count under a node or a group title: points for SOPs, the first output for COPs.
+  function countText(st, long) {
+    if (st.kind) return st.summary;
+    return long ? `${st.points} pts · ${st.prims} prims` : `${st.points} pts`;
+  }
+
+  // Drawing is split in three, so a pan or a zoom never rebuilds the picture:
+  //   build()      makes the elements; only when the open group changes (or the data)
+  //   applyMarks() the selection and highlight classes
+  //   applyView()  the pan and zoom transform, label visibility, title size, culling
+  let root = null, builtFor;        // builtFor: the openGroup the elements were made for
+  let culled = [];                  // [{el, r, shown}]: per-node groups and wires
+  let titleEls = [];                // [{t, c, lc}]: group titles and their point counts
+  let nodeEls = {};                 // node name -> its rect, for applyMarks
+  let lastTitleSize = null;
+  const sceneCache = new Map();     // openGroup -> {wires, io, nodes, text}; see scene()
+
+  function invalidate() { sceneCache.clear(); builtFor = undefined; }
+
+  function render() {
+    if (builtFor !== openGroup) build();
+    applyMarks();
+    applyView();
+    syncOverlay();
+  }
+
+  // ---- Layout B: marks on Houdini's network editor ---------------------------
+  let layoutB = false, overlayKey = null;
+  function setLayout(b) {
+    layoutB = b && LIVE;
+    document.body.classList.toggle("layout-b", layoutB);
+    document.getElementById("layout").textContent = layoutB ? "Layout A" : "Layout B";
+    document.getElementById("frame-group-b").hidden = !layoutB;
+    try { localStorage.setItem("tebiki-layout", layoutB ? "b" : "a"); } catch (e) {}
+    overlayKey = null;
+    if (layoutB) syncOverlay();
+    else fetch("mark", {method: "POST", body: JSON.stringify({clear: true})}).catch(() => {});
+    if (!layoutB && data) { fit(); render(); }
+  }
+  // Send the open group and the highlighted nodes; only when they change, so a pan
+  // in Houdini is not undone by the next render here.
+  function syncOverlay() {
+    if (!layoutB || !data) return;
+    const nodesNow = [...highlight];
+    const key = JSON.stringify([openGroup, nodesNow]);
+    if (key === overlayKey) return;
+    overlayKey = key;
+    fetch("mark", {method: "POST", body: JSON.stringify({
+      network: data.export.network, focus: openGroup, nodes: nodesNow,
+      groups: groups.map(g => ({id: g.id, nodes: g.nodes, color: g.color}))})})
+      .then(r => r.json()).then(x => { if (x.error) document.getElementById("warn").textContent = "⚠ " + x.error; })
+      .catch(() => {});
+  }
+
+  // Pan and wheel events come faster than frames: apply the view once per frame.
+  let viewPending = false;
+  function requestView() {
+    if (viewPending) return;
+    viewPending = true;
+    requestAnimationFrame(() => { viewPending = false; applyView(); });
+  }
+
+  // The layout work that depends only on the open group: wires and their classes,
+  // node deltas and the room for their badges. Computed once per open group.
+  function scene() {
+    if (sceneCache.has(openGroup)) return sceneCache.get(openGroup);
+    const s = {wires: [], io: [], nodes: [], text: {}};
+    // Wires: one per real connection; wires inside a collapsed group are hidden,
+    // parallel wires between the same two anchors are drawn once.
+    const seen = new Set();
+    data.export.nodes.forEach(n => n.inputs.forEach(inp => {
+      if (!inp.from || !nodes[inp.from]) return;
+      const a = anchor(inp.from), b = anchor(n.name);
+      if (a.kind === "group" && b.kind === "group" && a.id === b.id) return;
+      const key = a.kind + a.id + ">" + b.kind + b.id;
+      if (seen.has(key)) return;
+      seen.add(key);
+      // A wire into or out of the open group takes the group's color and is drawn last.
+      // A wire that passes over a group it does not belong to gets a muted color.
+      const ga = a.kind === "group" ? a.id : groupOf[a.id], gb = b.kind === "group" ? b.id : groupOf[b.id];
+      const curve = wireCurve(a.rect, b.rect), d = wirePath(a.rect, b.rect);
+      const xs = curve.map(p => p.x), ys = curve.map(p => p.y);
+      const box = {x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys)};
+      const io = openGroup && (ga === openGroup) !== (gb === openGroup);
+      if (io) { s.io.push({d, box}); return; }
+      let cls = "wire" + (a.kind === "group" || b.kind === "group" ? " group" : "");
+      if (crossesOther(curve, new Set([ga, gb]))) cls += " cross";
+      s.wires.push({d, cls, box});
+    }));
+    data.export.nodes.forEach(n => {
+      if (groupOf[n.name] && groupOf[n.name] !== openGroup) return;
+      const r = nodeRect(n), delta = attrDelta(n);
+      const room = delta ? roomRight(n.name, r) : 0;
+      // The node, its label, its badges (right) and its point count (below).
+      const box = {x: r.x, y: r.y, w: r.w + (delta ? 6 + room : 0), h: r.h + (delta ? 16 : 0)};
+      if (delta) box.h = Math.max(box.h, 10 + 3 * 12);
+      s.nodes.push({n, r, delta, room, box});
+    });
+    sceneCache.set(openGroup, s);
+    return s;
+  }
+
+  // Measuring text forces a layout: measure each label once, then reuse the result.
+  function cachedText(store, key, t, measure) {
+    const hit = store[key];
+    if (hit) { t.textContent = hit.text; if (hit.tip) tip(t, hit.tip); return; }
+    measure();
+    const tt = t.querySelector("title");
+    store[key] = {text: t.firstChild ? t.firstChild.nodeValue : "", tip: tt ? tt.textContent : null};
+  }
+
+  function build() {
+    const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : null;
+    const s = scene();
+    svg.textContent = "";
+    // Labels hidden by "far" measure as 0 wide: measure with them shown; applyView sets it again.
+    svg.classList.remove("far");
+    culled = []; titleEls = []; nodeEls = {}; lastTitleSize = null;
+    root = el("g", {}, svg);
+    // A collapsed group's internal wiring is not drawn; an open group shows its own.
+    // Layers: the open group, the other groups, wires, nodes (titles go on top later).
+    const openBox = el("g", {}, root), boxes = el("g", {}, root), wires = el("g", {}, root),
+          items = el("g", {}, root);
+    s.wires.forEach(w => culled.push({el: el("path", {d: w.d, class: w.cls}, wires), r: w.box, shown: true}));
+    const og = groups.find(g => g.id === openGroup);
+    s.io.forEach(w => culled.push({el: el("path", {d: w.d, class: "wire io", style: `--gc:${og ? og.color : "var(--accent)"}`}, wires), r: w.box, shown: true}));
+
+    // The open group is drawn first (under the others); then larger groups before smaller ones.
+    // When a group is open, the other groups are dimmed.
+    const area = g => g.id === openGroup ? Infinity : g.rect.w * g.rect.h;
+    const titles = el("g", {}, root);   // titles above every shape, so no shape hides a title
+    groups.slice().sort((a, b) => area(b) - area(a)).forEach(g => {
+      const open = g.id === openGroup;
+      const shape = el("g", {
+        class: "g-shape" + (open ? " open" : "") + (g.status === "draft" ? " draft" : "") +
+               (openGroup && !open ? " dim" : "") + (g.id === hoverGroup ? " hover" : ""),
+        "data-group": g.id, style: `--gc:${g.color}`, tabindex: 0, role: "button", "data-key": "g:" + g.id, "aria-expanded": open,
+        "aria-label": `Group ${g.title}${g.status === "draft" ? " (draft)" : ""}, ${g.nodes.length} node${g.nodes.length === 1 ? "" : "s"}`}, open ? openBox : boxes);
+      const cells = Object.values(g.cells);
+      // Outline pass, then fill pass: overlapping cells merge into one shape with one outline.
+      cells.forEach(c => el("rect", {x: c.x, y: c.y, width: c.w, height: c.h, rx: 8, class: "g-edge"}, shape));
+      cells.forEach(c => el("rect", {x: c.x, y: c.y, width: c.w, height: c.h, rx: 8, class: "g-fill"}, shape));
+      const toggle = id => { const t = groups.find(x => x.id === id); openGroup = openGroup === id ? null : id; showGroup(t); render(); };
+      shape.addEventListener("click", ev => { ev.stopPropagation(); toggle(pickGroup(ev, g.id)); });
+      shape.addEventListener("keydown", ev => {
+        if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); ev.stopPropagation(); toggle(g.id); }
+      });
+      shape.addEventListener("mouseenter", () => { hoverGroup = g.id; svg.querySelectorAll(`.g-shape[data-group="${CSS.escape(g.id)}"]`).forEach(e => e.classList.add("hover")); });
+      shape.addEventListener("mouseleave", () => { hoverGroup = null; svg.querySelectorAll(".g-shape.hover").forEach(e => e.classList.remove("hover")); });
+      const lc = g.labelCell;
+      const t = el("text", {x: lc.x + 6, y: lc.y - 4, class: "g-title" + (openGroup && !open ? " dim" : ""), style: `--gc:${g.color}`}, titles);
+      t.textContent = g.title + (g.status === "draft" ? " (draft)" : "") + (open ? "" : `  · ${g.nodes.length} nodes`);
+      let c = null;
+      if (!open) {
+        const last = g.nodes.map(n => nodes[n]).filter(n => n.attributes && !n.attributes.error).pop();
+        if (last) { c = el("text", {x: lc.x + 6, class: "count"}, titles);
+          c.textContent = countText(last.attributes, true); }
+      }
+      titleEls.push({t, c, lc});
+    });
+
+    s.nodes.forEach(({n, r, delta: d, room, box}) => {
+      const item = el("g", {}, items);
+      culled.push({el: item, r: box, shown: true});
+      const rect = el("rect", {x: r.x, y: r.y, width: r.w, height: r.h, rx: 4,
+        class: "node" + (n.flags.bypass ? " bypass" : ""),
+        tabindex: 0, role: "button", "data-key": "n:" + n.name,
+        "aria-label": `Node ${n.name}, ${n.type}${n.flags.bypass ? ", bypassed" : ""}${n.flags.display ? ", display" : ""}`}, item);
+      nodeEls[n.name] = rect;
+      el("title", {}, rect).textContent = n.name + (n.flags.bypass ? " (bypassed)" : "");
+      activate(rect, () => { selected = n.name; showNode(n); render(); });
+      if (n.flags.display) el("rect", {x: r.x + r.w - 8, y: r.y, width: 8, height: r.h, rx: 2, class: "flag-display"}, item);
+      const label = el("text", {x: r.x + 6, y: r.y + r.h / 2 + 4, class: "node-label"}, item);
+      cachedText(s.text, "l:" + n.name, label, () => fitText(label, n.name, r.w - (n.flags.display ? 18 : 10)));
+      if (d) {
+        const txt = [];
+        if (d.add.length) txt.push(["+", d.add, "badge-add"]);
+        if (d.rem.length) txt.push(["−", d.rem, "badge-rem"]);
+        if (d.moved.length) txt.push(["→", d.moved.map(m => m.split(":")[0]), "badge-mov"]);
+        if (d.changes && d.changes.length) txt.push(["Δ ", d.changes, "badge-mov"]);
+        txt.forEach(([sign, names, cls], i) => {
+          const b = el("text", {x: r.x + r.w + 6, y: r.y + 10 + i * 12, class: cls}, item);
+          cachedText(s.text, "b:" + n.name + ":" + i, b, () => fitBadge(b, sign, names, room));
+        });
+        const c = el("text", {x: r.x + 6, y: r.y + r.h + 12, class: "count"}, item);
+        c.textContent = countText(d.st);
+      }
+    });
+    builtFor = openGroup;
+    if (focused) { const f = svg.querySelector(`[data-key="${CSS.escape(focused)}"]`); if (f) f.focus({preventScroll: true}); }
+  }
+
+  function applyMarks() {
+    for (const name in nodeEls) {
+      nodeEls[name].classList.toggle("sel", name === selected);
+      nodeEls[name].classList.toggle("hl", highlight.has(name));
+    }
+  }
+
+  function applyView() {
+    if (!root) return;
+    root.setAttribute("transform", `translate(${view.x},${view.y}) scale(${view.k})`);
+    // Below this zoom the 11px labels are unreadable: hide them; group titles grow instead.
+    svg.classList.toggle("far", view.k < 0.6);
+    const titleSize = 12 / Math.max(0.4, Math.min(1, view.k));
+    if (titleSize !== lastTitleSize) {
+      lastTitleSize = titleSize;
+      titleEls.forEach(({t, c, lc}) => {
+        t.setAttribute("font-size", titleSize);
+        if (c) c.setAttribute("y", lc.y + 4 + titleSize);
+      });
+    }
+    // Leave out what is off screen (with a margin, so a short pan shows no gap).
+    const W = svg.clientWidth || 800, H = svg.clientHeight || 600, m = 200 / view.k;
+    const x0 = -view.x / view.k - m, y0 = -view.y / view.k - m;
+    const x1 = (W - view.x) / view.k + m, y1 = (H - view.y) / view.k + m;
+    culled.forEach(c => {
+      const show = c.r.x <= x1 && c.r.x + c.r.w >= x0 && c.r.y <= y1 && c.r.y + c.r.h >= y0;
+      if (show !== c.shown) { c.shown = show; c.el.style.display = show ? "" : "none"; }
+    });
+  }
+
+  // Click, Enter and Space all open a group or a node.
+  function activate(target, fn) {
+    target.addEventListener("click", ev => { ev.stopPropagation(); fn(); });
+    target.addEventListener("keydown", ev => {
+      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); ev.stopPropagation(); fn(); }
+    });
+  }
+
+  // Free width to the right of node rect ``r`` before the next drawn node or
+  // collapsed group cell on the same rows (in screen px at zoom 1).
+  function roomRight(name, r) {
+    const left = r.x + r.w + 6, top = r.y - 2, bottom = r.y + 10 + 3 * 12;
+    let edge = Infinity;
+    const take = o => { if (o.x + o.w > left && o.y < bottom && o.y + o.h > top) edge = Math.min(edge, o.x); };
+    data.export.nodes.forEach(m => {
+      if (m.name === name || (groupOf[m.name] && groupOf[m.name] !== openGroup)) return;
+      take(nodeRect(m));
+    });
+    groups.forEach(g => { if (g.id !== openGroup) Object.values(g.cells).forEach(take); });
+    return Math.max(0, edge - left - 4);
+  }
+
+  // Put ``s`` in a text element; cut it with "…" when wider than ``width``. The full
+  // text goes into a tooltip when it was cut.
+  function fitText(t, s, width) {
+    t.textContent = s;
+    if (textWidth(t, s) <= width) return;
+    let lo = 0, hi = s.length;
+    while (lo < hi) {   // longest prefix that fits with the ellipsis
+      const mid = (lo + hi + 1) >> 1;
+      if (textWidth(t, s.slice(0, mid) + "…") <= width) lo = mid; else hi = mid - 1;
+    }
+    t.textContent = s.slice(0, lo) + "…";
+    tip(t, s);
+  }
+
+  // Width of ``s`` in the font of text element ``t``. Measured on a canvas: asking the
+  // SVG (getComputedTextLength) lays out the whole page for every call.
+  const measureCtx = document.createElement("canvas").getContext("2d"), fontOf = {};
+  function textWidth(t, s) {
+    const cls = t.getAttribute("class") || "";
+    if (!(cls in fontOf)) {
+      const cs = getComputedStyle(t);
+      fontOf[cls] = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    }
+    measureCtx.font = fontOf[cls];
+    return measureCtx.measureText(s).width;
+  }
+  function tip(t, s) { t.style.pointerEvents = "auto"; el("title", {}, t).textContent = s; }
+
+  // At most three names on the picture; fewer, or only a count ("+3"), when the room
+  // is short. The side panel lists them all.
+  function fitBadge(t, sign, names, width) {
+    const all = names.map(a => sign + a).join(" ");
+    for (let k = Math.min(3, names.length); k >= 1; k--) {
+      const s = names.slice(0, k).map(a => sign + a).join(" ") + (names.length > k ? ` +${names.length - k}` : "");
+      if (textWidth(t, s) <= width) { t.textContent = s; if (k < names.length) tip(t, all); return; }
+    }
+    t.textContent = sign + names.length;
+    tip(t, all);
+  }
+
+  function list(title, arr, cls) {
+    return arr.length ? `<div>${title}</div><ul class="${cls}">${arr.map(a => `<li>${esc(a)}</li>`).join("")}</ul>` : "";
+  }
+
+  // Code with line numbers; lines [first, last] (1-based) highlighted.
+  function codeHtml(c, lines) {
+    const [a, b] = lines || [0, -1];
+    return `<div class="muted">${esc(c.parm)} · ${esc(c.lang)}</div><pre class="code" tabindex="0">` +
+      c.text.split(/\r?\n/).map((t, k) => `<span${k + 1 >= a && k + 1 <= b ? ' class="hl"' : ""}><i>${k + 1}</i>${esc(t)}</span>`).join("") +
+      `</pre>`;
+  }
+
+  // Scroll each code block so its first highlighted line shows, with two lines above it.
+  function scrollCode() {
+    info.querySelectorAll("pre.code").forEach(pre => {
+      const hl = pre.querySelector(".hl");
+      if (hl) pre.scrollTop = Math.max(0, hl.offsetTop - pre.offsetTop - 2 * hl.offsetHeight);
+    });
+  }
+
+  // Value stats as short text: "0.02 to 0.98 (mean 0.5)", per component for vectors.
+  function statsText(v) {
+    if (!v) return "";
+    if (v.skipped) return `(${v.skipped} elements: too many to read)`;
+    if (v.unique !== undefined) return `${v.unique} unique value${v.unique === 1 ? "" : "s"}`;
+    if (v.value) return v.value.length > 1 ? `(${v.value.join(", ")})` : String(v.value[0]);
+    const r = k => v.min[k] === v.max[k] ? `${v.min[k]}` : `${v.min[k]} to ${v.max[k]}`;
+    if (v.min.length === 1) return v.min[0] === v.max[0] ? `${v.min[0]}` : `${r(0)} (mean ${v.mean[0]})`;
+    return `[${v.min.map((_, k) => r(k)).join(", ")}]`;
+  }
+
+  function showNode(n) {
+    const st = n.attributes;
+    const back = tourIndex !== null ? tourIndex : null;
+    tourIndex = null;   // the arrow keys belong to the tour panel only
+    let h = back !== null ? `<p><button type="button" data-tour="${back}">← Back to step ${back + 1}</button></p>` : "";
+    h += `<h2>${esc(n.name)}</h2><div class="muted">${esc(n.type)}${n.flags.bypass ? " · bypassed" : ""}${n.flags.display ? " · display" : ""}</div>`;
+    h += `<p>Inputs: ${n.inputs.length ? n.inputs.map(i => esc(i.from || "(subnet input)")).join(", ") : "none"}</p>`;
+    if (!st) h += `<p class="muted">No attribute summary.</p>`;
+    else if (st.error) h += `<p class="rem">${esc(st.error)}</p>`;
+    else if (st.kind === "top") {
+      h += `<p>${esc(st.summary)}</p>`;
+      if (!st.count) h += `<p class="muted">Tebiki never cooks a TOP network. Cook it in Houdini, then open the view again.</p>`;
+      h += list("Added attributes", st.added, "add") + list("Removed attributes", st.removed, "rem");
+      if (st.items.length) {
+        h += `<div>Work items${st.items.length < st.count ? ` (first ${st.items.length})` : ""}</div><ul class="items">`;
+        st.items.forEach(w => {
+          const attrs = Object.entries(w.attribs).map(([k, v]) => `${k}=${v}`).join(", ");
+          h += `<li><b>${esc(w.name)}</b> · ${esc(w.state)}${w.partition ? " · partition" : ""}` +
+               (w.from.length ? ` · from ${esc(w.from.join(", "))}` : "") +
+               (attrs ? `<div class="muted">${esc(attrs)}</div>` : "") +
+               (w.outputs.length ? `<div class="muted">files: ${esc(w.outputs.join(", "))}</div>` : "") +
+               (w.log ? `<div class="rem">log: ${esc(w.log)}</div>` : "") + `</li>`;
+        });
+        h += `</ul>`;
+      }
+    } else if (st.kind === "lop") {
+      const prim = p => `${p.path} (${p.type || "no type"})`;
+      const delta = st.delta ? ` (${st.delta.prims >= 0 ? "+" : ""}${st.delta.prims})` : "";
+      h += `<p>${esc(st.summary)}${delta}</p>` + list("Added prims", st.added.map(prim), "add") +
+        list("Removed prims", st.removed, "rem") + list("Modified prims", st.modified.map(prim), "mov");
+      if (!st.added.length && !st.removed.length && !st.modified.length)
+        h += `<p class="muted">This node passes the stage on without changing a prim.</p>`;
+    } else if (st.kind === "cop") {
+      h += `<p>${esc(st.summary)}</p>` + list("Changed from its input", st.changes, "mov");
+      h += list("Outputs", st.outputs.map(o => `${o.name}: ${o.res ? o.res.join("×") + " " : ""}${o.type}` +
+        (o.channels ? `, ${o.channels} channel${o.channels === 1 ? "" : "s"}` : "") +
+        (o.points !== undefined ? `, ${o.points} points` : "") + (o.constant ? " (constant)" : "") +
+        (o.stats ? ` · ${statsText(o.stats)}` : "")), "muted");
+    } else {
+      const delta = st.delta ? ` (${st.delta.points >= 0 ? "+" : ""}${st.delta.points} pts, ${st.delta.prims >= 0 ? "+" : ""}${st.delta.prims} prims)` : "";
+      h += `<p>${st.points} points · ${st.prims} prims · ${st.vertices} vertices${delta}</p>`;
+      const d = attrDelta(n);
+      h += list("Added", d.add, "add") + list("Removed", d.rem, "rem") + list("Changed class", d.moved, "mov");
+      if (d.dropped.length) h += list("Gone with their elements", d.dropped, "muted") +
+        `<p class="muted">These groups were not deleted: the node no longer outputs the elements they held.</p>`;
+      for (const cls in st.attributes) if (st.attributes[cls].length) {
+        const vals = (st.values || {})[cls] || {};
+        h += `<div>${cls}</div><ul class="muted vals">${st.attributes[cls].map(a =>
+          `<li><code>${esc(a)}</code> ${esc(statsText(vals[a]))}</li>`).join("")}</ul>`;
+      }
+    }
+    (n.code || []).forEach(c => { h += codeHtml(c); });
+    info.innerHTML = h;
+    bindPanel();
+  }
+
+  const LIVE = !window.TEBIKI_DATA;   // served by Houdini: experiments can run
+
+  const HELP_BASE = "https://www.sidefx.com/docs/houdini";
+
+  // A small Markdown subset: paragraphs, "- " lists, **bold**, `code`.
+  function md(text) {
+    const inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`(.+?)`/g, "<code>$1</code>");
+    return String(text || "").split(/\n\s*\n/).map(block => {
+      const lines = block.split("\n");
+      if (lines.every(l => /^\s*- /.test(l)))
+        return "<ul>" + lines.map(l => `<li>${inline(l.replace(/^\s*- /, ""))}</li>`).join("") + "</ul>";
+      return `<p>${inline(block)}</p>`;
+    }).join("");
+  }
+
+  function steps() { return (data.lesson && data.lesson.steps) || []; }
+
+  function linkHtml(l) {
+    const label = esc(l.label || l.help || l.node || l.url || "");
+    if (l.help) return `<a href="${esc(HELP_BASE + l.help + ".html")}" target="_blank" rel="noopener" data-help="${esc(l.help)}">${label}</a> <span class="muted">(help)</span>`;
+    if (l.url) return `<a href="${esc(l.url)}" target="_blank" rel="noopener">${label}</a>`;
+    if (l.node) return `<a href="#" data-node="${esc(l.node)}">${label}</a>`;
+    if (l.step !== undefined) return `<a href="#" data-step="${esc(l.step)}">${label}</a>`;
+    return label;
+  }
+
+  // One step: text, links, question (answer hidden), experiment.
+  function stepHtml(s, index) {
+    let h = "";
+    if (s.title) h += `<h3>${esc(s.title)}</h3>`;
+    if (s.body) h += md(s.body);
+    const codeNode = s.lines && s.nodes && nodes[s.nodes[0]];
+    if (codeNode && codeNode.code) h += `<div class="muted">Lines ${s.lines[0]}–${s.lines[1]} of <code>${esc(codeNode.name)}</code></div>` + codeHtml(codeNode.code[0], s.lines);
+    if (s.links && s.links.length) h += `<p class="links">See: ${s.links.map(linkHtml).join(" · ")}</p>`;
+    if (s.question) {
+      h += `<div class="q"><p><b>Question:</b> ${esc(s.question)}</p>`;
+      if (s.notes) h += `<details><summary>Show the answer</summary>${md(s.notes)}</details>`;
+      h += `</div>`;
+    } else if (s.notes) h += md(s.notes);
+    const e = s.experiment;
+    if (e) {
+      h += `<div class="exp"><p><b>Experiment:</b> in Houdini, change <code>${esc(e.node)}/${esc(e.parm)}</code> from ${esc(e.from)} to ${esc(e.to)}${e.watch ? `, and watch <code>${esc(e.watch)}</code>` : ""}.</p>`;
+      if (e.predict) h += `<p>${esc(e.predict)}</p>`;
+      if (LIVE) {
+        const running = exp.active && exp.step === index, other = exp.active && exp.step !== index;
+        h += `<textarea id="predict" data-predict="${index}" rows="2" placeholder="Your prediction">${esc(predictions[index] || "")}</textarea>
+        <p><button type="button" data-start="${index}" ${running ? "disabled" : ""}>${exp.step === index && exp.state && exp.state.status === "restored" ? "Start again" : "Start"}</button>
+        <button type="button" id="exp-restore" ${running ? "" : "disabled"}>Restore</button></p>
+        ${other ? `<p class="muted">Starting this experiment restores the one running in step ${exp.step + 1}.</p>` : ""}
+        <div id="exp-state" class="muted"></div>`;
+      }
+      else h += `<p class="muted">Experiments need Tebiki's web server, which is not running for this view (another tool may use Houdini's web server, or port 8100 is taken). Change the parameter in Houdini by hand to try it.</p>`;
+      h += `</div>`;
+    }
+    if (prog && s.id) {
+      const lvl = levelOf(s);
+      h += `<div class="levels" role="group" aria-label="How well do you understand this step?"><span class="muted">How well do you get it?</span>
+        ${LEVELS.map(l => `<button type="button" data-level="${l}" data-step-id="${esc(s.id)}" aria-pressed="${l === lvl}">${LEVEL_NAMES[l]}</button>`).join("")}</div>`;
+    }
+    return h;
+  }
+
+  function bindPanel() {
+    info.querySelectorAll("[data-start]").forEach(b => b.addEventListener("click", () => experiment("start", +b.dataset.start)));
+    const r = document.getElementById("exp-restore");
+    if (r) r.addEventListener("click", () => experiment("restore"));
+    const p = document.getElementById("predict");
+    if (p) p.addEventListener("input", () => { predictions[+p.dataset.predict] = p.value; savePrediction(+p.dataset.predict); });
+    if (exp.state) showExperiment(exp.state);
+    // Help links: inside Houdini a left click would replace the lesson, so the server opens
+    // the page in a new tab of the same Help Browser (what a middle click does).
+    // Without the server, target="_blank" lets the browser do it.
+    if (LIVE) info.querySelectorAll("[data-help]").forEach(a => a.addEventListener("click", ev => {
+      if (ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
+      ev.preventDefault();
+      fetch("help", {method: "POST", body: JSON.stringify({help: a.dataset.help})}).then(r => r.json())
+        .then(res => { if (res.error) throw res.error; })
+        .catch(err => console.warn("Tebiki: could not open help:", err));
+    }));
+    info.querySelectorAll("[data-node]").forEach(a => a.addEventListener("click", ev => {
+      ev.preventDefault(); focusNodes([a.dataset.node]);
+    }));
+    info.querySelectorAll("[data-step]").forEach(a => a.addEventListener("click", ev => {
+      ev.preventDefault(); showStep(+a.dataset.step);
+    }));
+    bindTour(info);
+    info.querySelectorAll("[data-level]").forEach(b => b.addEventListener("click", () => setLevel(b.dataset.stepId, +b.dataset.level)));
+  }
+
+  function bindTour(root) {
+    root.querySelectorAll("[data-tour]").forEach(b => b.addEventListener("click", ev => { ev.preventDefault(); showStep(+b.dataset.tour); }));
+  }
+
+  function showGroup(g) {
+    tourIndex = null;
+    let h = `<h2>${esc(g.title)}</h2><div class="muted">${g.nodes.length} nodes${g.status === "draft" ? " · draft" : ""}</div>`;
+    steps().forEach((s, index) => {
+      if (s.group !== g.id) return;
+      h += markHtml(s) + stepHtml(s, index);
+      h += `<p><button type="button" data-tour="${index}">Open in the tour</button></p>`;
+    });
+    info.innerHTML = h;
+    bindPanel();
+  }
+
+  // ---- Guided tour ---------------------------------------------------------
+  let tourIndex = null;
+
+  function tourNav(i, n) {
+    return `<div class="tour-nav"><button type="button" ${i > 0 ? `data-tour="${i - 1}"` : "disabled"}>← Back</button>
+      <span class="muted">Step ${i + 1} of ${n}</span>
+      <button type="button" ${i < n - 1 ? `data-tour="${i + 1}"` : "disabled"}>Next →</button></div>`;
+  }
+
+  function showStep(i) {
+    const all = steps();
+    if (!all.length) return;
+    i = Math.max(0, Math.min(all.length - 1, i));
+    tourIndex = i;
+    const s = all[i], g = groups.find(x => x.id === s.group);
+    openGroup = g ? g.id : null;
+    selected = null;
+    highlight = new Set(s.nodes || []);
+    if (g) frameRect(g.rect);
+    render();
+    info.innerHTML = tourNav(i, all.length) + stepMarks(i) + (g ? `<div class="ctx">${esc(g.title)}</div>` : "") +
+      stepHtml(s, i) + tourNav(i, all.length);
+    info.scrollTop = 0;
+    bindPanel();
+    scrollCode();
+    if (prog && s.id) visit(s.id);
+  }
+
+  // A row of marks, one per step: where you are, and how well you rated each step.
+  function stepMarks(cur) {
+    if (!prog) return "";
+    return `<div class="marks" aria-label="Steps">${steps().map((s, k) =>
+      `<button type="button" data-tour="${k}" class="${k === cur ? "cur" : ""}" title="Step ${k + 1}${s.title ? ": " + esc(s.title) : ""}"
+        ${k === cur ? 'aria-current="step"' : ""}>${s.id ? markHtml(s) : "·"}</button>`).join("")}</div>`;
+  }
+
+  function focusNodes(names) {
+    const n = names.map(x => nodes[x]).filter(Boolean);
+    if (!n.length) return;
+    if (groupOf[n[0].name]) openGroup = groupOf[n[0].name];
+    highlight = new Set(names);
+    const rs = n.map(nodeRect);
+    const x0 = Math.min(...rs.map(r => r.x)), y0 = Math.min(...rs.map(r => r.y));
+    frameRect({x: x0, y: y0, w: Math.max(...rs.map(r => r.x + r.w)) - x0, h: Math.max(...rs.map(r => r.y + r.h)) - y0});
+    render();
+  }
+
+  // Move the picture so ``r`` fills the view (with room for badges on the right).
+  function frameRect(r) {
+    const pad = 60, W = svg.clientWidth || 800, H = svg.clientHeight || 600;
+    const w = r.w + pad * 2 + 120, h = r.h + pad * 2;
+    view.k = Math.min(W / w, H / h, 1.6);
+    view.x = (W - w * view.k) / 2 - (r.x - pad) * view.k;
+    view.y = (H - h * view.k) / 2 - (r.y - pad) * view.k;
+  }
+
+  document.addEventListener("keydown", e => {
+    if (tourIndex === null || /TEXTAREA|INPUT/.test(document.activeElement.tagName)) return;
+    if (e.key === "ArrowRight") showStep(tourIndex + 1);
+    if (e.key === "ArrowLeft") showStep(tourIndex - 1);
+  });
+
+  // Experiment state, kept apart from the panel so leaving a step never loses it.
+  // exp.step: the step whose experiment runs (or last ran); predictions: text per step.
+  const exp = {active: false, step: null, state: null};
+  const predictions = {};
+  let pollTimer = null;
+
+  // Progress lives in the user's progress.json, through the server; steps without an id are not kept.
+  function postProgress(body) {
+    return fetch("progress", {method: "POST", body: JSON.stringify({...body, network: data.export.network})})
+      .then(r => r.json()).then(res => { if (res.error) throw res.error; return res; });
+  }
+  const predictionTimers = {};  // per step, so leaving a step does not drop its last edit
+  function savePrediction(index) {
+    const id = steps()[index].id;
+    if (!id) return;
+    clearTimeout(predictionTimers[index]);
+    predictionTimers[index] = setTimeout(() => postProgress({action: "prediction", step: id, text: predictions[index]})
+      .catch(err => console.warn("Tebiki: prediction not saved:", errText(err))), 500);
+  }
+  // prog: the server's lesson_progress (null without a server or lesson file).
+  // changedAtLoad: kept from the first read, because the first write records this visit.
+  let prog = null, changedAtLoad = false;
+  const LEVELS = [0, 25, 50, 75, 100];
+  const LEVEL_NAMES = {0: "Not rated", 25: "Kind of get it", 50: "Half there", 75: "Mostly get it, review later", 100: "Got it"};
+  const MARKS = {0: "○", 25: "◔", 50: "◑", 75: "◕", 100: "●"};
+
+  function levelOf(s) { return (prog && s.id && prog.steps[s.id] && prog.steps[s.id].level) || 0; }
+  function markHtml(s) {
+    if (!prog || !s.id) return "";
+    const lvl = levelOf(s);
+    return `<span class="mark" data-mark="${esc(s.id)}" title="${LEVEL_NAMES[lvl]}">${MARKS[lvl]}</span> `;
+  }
+
+  function loadProgress() {
+    fetch("progress" + location.search).then(r => r.json()).then(res => {
+      if (res.error) return;
+      prog = res; changedAtLoad = res.changed;
+      steps().forEach((s, i) => {
+        const pred = s.id && res.steps[s.id] && res.steps[s.id].prediction;
+        if (pred && predictions[i] === undefined) predictions[i] = pred;
+      });
+      // Re-draw the panel to add the marks and level control (it is the home panel, unless
+      // the learner was quick; another panel shows them when next opened).
+      if (tourIndex !== null) showStep(tourIndex);
+      else if (openGroup === null && selected === null) showHome();
+    }).catch(() => {});
+  }
+
+  function setLevel(id, level) {
+    postProgress({action: "level", step: id, level}).then(res => { prog = res; updateMarks(); })
+      .catch(err => alert("Tebiki: the rating was not saved: " + errText(err)));
+  }
+
+  // Opening a step in the tour records it as seen and as the step to resume at.
+  function visit(id) {
+    postProgress({action: "seen", step: id}).then(() => postProgress({action: "last_step", step: id}))
+      .then(res => { prog = res; }).catch(err => console.warn("Tebiki: visit not saved:", errText(err)));
+  }
+
+  // Update the marks and the level buttons on screen without re-drawing the panel.
+  function updateMarks() {
+    const byId = {};
+    steps().forEach(s => { if (s.id) byId[s.id] = s; });
+    info.querySelectorAll("[data-mark]").forEach(m => {
+      const lvl = levelOf(byId[m.dataset.mark]);
+      m.textContent = MARKS[lvl]; m.title = LEVEL_NAMES[lvl];
+    });
+    info.querySelectorAll("[data-level]").forEach(b =>
+      b.setAttribute("aria-pressed", String(+b.dataset.level === levelOf(byId[b.dataset.stepId]))));
+  }
+
+  // Lesson home: the changed-lesson banner, the lesson %, Resume, and the steps to review.
+  function homeProgressHtml() {
+    if (!prog) return "";
+    let h = changedAtLoad ? `<p class="banner">This lesson changed since your last visit — consider re-rating the steps.</p>` : "";
+    if (!prog.tracked) return h;
+    const c = prog.counts, review = c[25] + c[50] + c[75];
+    h += `<p><b>Your progress: ${prog.percent}%</b> <span class="muted">· ${c[100]} got it · ${review} review later · ${c[0]} not rated</span></p>`;
+    const all = steps(), last = all.findIndex(s => s.id && s.id === prog.last_step);
+    if (last >= 0) h += `<p><button type="button" data-tour="${last}">Resume at step ${last + 1}</button></p>`;
+    const items = all.map((s, i) => [s, i]).filter(([s]) => { const l = levelOf(s); return l >= 25 && l <= 75; });
+    if (items.length) h += `<h3>Review later</h3><ul>${items.map(([s, i]) =>
+      `<li>${markHtml(s)}<a href="#" data-tour="${i}">Step ${i + 1}${s.title ? ": " + esc(s.title) : ""}</a></li>`).join("")}</ul>`;
+    // Inline confirm (a second click), because the Help Browser may not show JS dialogs.
+    if (prog.updated) h += `<p><button type="button" id="reset-progress">Reset progress</button>
+      <span id="reset-confirm" hidden><b>Clear all ratings and predictions of this lesson?</b>
+      <button type="button" id="reset-yes">Reset</button> <button type="button" id="reset-no">Cancel</button></span></p>`;
+    return h;
+  }
+
+  function bindReset() {
+    const btn = document.getElementById("reset-progress");
+    if (!btn) return;
+    const ask = document.getElementById("reset-confirm");
+    btn.addEventListener("click", () => { btn.hidden = true; ask.hidden = false; });
+    document.getElementById("reset-no").addEventListener("click", () => { btn.hidden = false; ask.hidden = true; });
+    document.getElementById("reset-yes").addEventListener("click", () => postProgress({action: "reset"})
+      .then(res => {
+        prog = res; changedAtLoad = false;
+        for (const k in predictions) delete predictions[k];
+        showHome();
+      }).catch(err => alert("Tebiki: progress was not reset: " + errText(err))));
+  }
+
+  function errText(err) {
+    if (err && err.message) return err.message;
+    if (err && typeof err === "object") return err.error || JSON.stringify(err);
+    return String(err);
+  }
+
+  function experiment(action, step) {
+    fetch("experiment", {method: "POST", body: JSON.stringify({action, step, network: data.export.network})})
+      .then(r => r.json()).then(res => {
+        if (res.error) throw res.error;
+        if (action === "start") exp.step = step;
+        setExperiment(res.active, res.state);
+        if (tourIndex !== null && tourIndex === exp.step) showStep(tourIndex); else refreshPanel();
+      }).catch(err => { const s = document.getElementById("exp-state"); if (s) s.innerHTML = `<span class="rem">${esc(errText(err))}</span>`; });
+  }
+
+  function setExperiment(active, state) {
+    exp.active = !!active && !!state && state.status === "running";
+    exp.state = state;
+    clearInterval(pollTimer);
+    if (exp.active) pollTimer = setInterval(() => fetch("experiment").then(r => r.json())
+      .then(x => { const was = exp.active; setExperiment(x.active, x.state); if (was !== exp.active) refreshPanel(); else showExperiment(x.state); })
+      .catch(() => {}), 700);
+    updateBar();
+  }
+
+  // The header bar: visible on every panel while an experiment runs.
+  function updateBar() {
+    const bar = document.getElementById("exp-bar");
+    bar.classList.toggle("on", exp.active);
+    if (exp.active && exp.state)
+      document.getElementById("exp-bar-text").textContent =
+        (exp.step !== null ? `step ${exp.step + 1} · ` : "") + `${exp.state.node}/${exp.state.parm} = ${exp.state.observed}`;
+    document.getElementById("exp-bar-go").hidden = exp.step === null;
+  }
+
+  // Re-draw the experiment buttons of the step on screen, if any.
+  function refreshPanel() {
+    const btn = info.querySelector("[data-start]");
+    if (!btn) return;
+    if (tourIndex !== null) showStep(tourIndex);
+    else { const g = groups.find(x => x.id === openGroup); if (g) showGroup(g); }
+  }
+
+  function showExperiment(st) {
+    const box = document.getElementById("exp-state");
+    const btn = info.querySelector("[data-start]");
+    if (!box || !st || !btn || +btn.dataset.start !== exp.step) return;
+    const pred = predictions[exp.step] || "";
+    const b = st.before || {}, a = st.after || {};
+    const diff = (k) => (a[k] - b[k] >= 0 ? "+" : "") + (a[k] - b[k]);
+    let h = `<p>Status: <b>${esc(st.status)}</b> · ${esc(st.parm)} = ${esc(st.observed)}</p>`;
+    if (st.status === "running" && !st.reached) {
+      const moved = String(st.observed) !== String(st.from);
+      h += moved ? `<p>You set ${esc(st.parm)} to ${esc(st.observed)}. Set it to <b>${esc(st.to)}</b> (type the value) to compare.</p>`
+                 : `<p>Now change ${esc(st.parm)} to ${esc(st.to)} in Houdini.</p>`;
+    }
+    if (st.reached || st.status === "restored") {
+      if (b.kind === "top" && a.kind === "top") {
+        h += `<p>Observed at ${esc(st.watch || st.node)}: ${esc(b.summary)} → ${esc(a.summary)}.</p>`;
+        if (st.status === "running") h += `<p>Cook the network in Houdini to see the result: Tebiki never cooks it, and updates when a cook ends.</p>`;
+        if (b.added.join() !== a.added.join())
+          h += `<p>Added attributes: ${esc(b.added.join(", ") || "none")} → <b>${esc(a.added.join(", ") || "none")}</b></p>`;
+      } else if (b.kind === "lop" && a.kind === "lop") {
+        h += `<p>Observed at ${esc(st.watch || st.node)}: ${esc(b.summary)} → ${esc(a.summary)}.</p>`;
+        for (const [k, label] of [["added", "Added"], ["removed", "Removed"], ["modified", "Modified"]])
+          if (b[k].join() !== a[k].join())
+            h += `<p>${label} prims: ${esc(b[k].join(", ") || "none")} → <b>${esc(a[k].join(", ") || "none")}</b></p>`;
+      } else if (b.kind === "cop" && a.kind === "cop")
+        h += `<p>Observed at ${esc(st.watch || st.node)}: ${esc(b.summary)} → ${esc(a.summary)}${a.changes.length ? " (" + a.changes.map(esc).join(", ") + ")" : ""}.</p>`;
+      else if (b.points !== undefined && a.points !== undefined)
+        h += `<p>Observed at ${esc(st.watch || st.node)}: points ${b.points} → ${a.points} (${diff("points")}), prims ${b.prims} → ${a.prims} (${diff("prims")}).</p>`;
+      if (b.stats && a.stats && statsText(b.stats) !== statsText(a.stats))
+        h += `<p>Values: ${esc(statsText(b.stats))} → <b>${esc(statsText(a.stats))}</b></p>`;
+      // SOP attributes whose values changed (at most 6).
+      const changed = [];
+      for (const cls in (a.values || {})) for (const name in a.values[cls]) {
+        const was = statsText(((b.values || {})[cls] || {})[name]), now = statsText(a.values[cls][name]);
+        if (was !== now) changed.push(`<li><code>${esc(name)}</code> ${esc(was || "(new)")} → <b>${esc(now)}</b></li>`);
+      }
+      if (changed.length) h += `<div>Values that changed:</div><ul>${changed.slice(0, 6).join("")}</ul>` +
+        (changed.length > 6 ? `<p class="muted">and ${changed.length - 6} more.</p>` : "");
+      if (pred) h += `<p>You predicted: <i>${esc(pred)}</i>. Does it match?</p>`;
+    }
+    if (st.status === "running") h += `<p>When you are done, click <b>Restore</b> to put the original value back.</p>`;
+    if (st.status === "restored") h += `<p>The original values are back.</p>`;
+    box.innerHTML = h;
+  }
+
+  document.getElementById("exp-bar-restore").addEventListener("click", () => experiment("restore"));
+  document.getElementById("exp-bar-go").addEventListener("click", () => { if (exp.step !== null) showStep(exp.step); });
+  // Closing or reloading the page leaves the parameter changed in Houdini: ask first.
+  window.addEventListener("beforeunload", e => { if (exp.active) { e.preventDefault(); e.returnValue = ""; } });
+
+  function fit() {
+    const rs = data.export.nodes.map(nodeRect).concat(groups.map(g => g.rect));
+    if (!rs.length) return;
+    const x0 = Math.min(...rs.map(r => r.x)) - 40, y0 = Math.min(...rs.map(r => r.y)) - 40;
+    const x1 = Math.max(...rs.map(r => r.x + r.w)) + 160, y1 = Math.max(...rs.map(r => r.y + r.h)) + 40;
+    const W = svg.clientWidth || 800, H = svg.clientHeight || 600;
+    view.k = Math.min(W / (x1 - x0), H / (y1 - y0), 2);
+    view.x = (W - (x1 - x0) * view.k) / 2 - x0 * view.k;
+    view.y = (H - (y1 - y0) * view.k) / 2 - y0 * view.k;
+  }
+
+  // Pan and zoom the picture (never the nodes).
+  let drag = null, dragged = false;
+  // The pointer is captured only after it moves, so a plain click still reaches a group or a node.
+  svg.addEventListener("pointerdown", e => { e.preventDefault(); dragged = false; document.body.classList.add("dragging"); drag = {x: e.clientX - view.x, y: e.clientY - view.y, sx: e.clientX, sy: e.clientY, moving: false}; });
+  svg.addEventListener("pointermove", e => {
+    if (!drag) return;
+    if (!drag.moving) {
+      if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return;
+      drag.moving = true; svg.setPointerCapture(e.pointerId);
+    }
+    view.x = e.clientX - drag.x; view.y = e.clientY - drag.y; requestView();
+  });
+  // A click on empty canvas (not the end of a drag) clears the selection and the highlight.
+  svg.addEventListener("click", () => {
+    if (dragged) { dragged = false; return; }
+    if (selected === null && !highlight.size) return;
+    selected = null; highlight = new Set(); render();
+  });
+  window.addEventListener("pointerup", () => { dragged = !!(drag && drag.moving); drag = null; document.body.classList.remove("dragging"); });
+  // Stop the browser from starting a text selection when a drag begins on the picture.
+  svg.addEventListener("mousedown", e => e.preventDefault());
+  document.addEventListener("selectstart", e => { if (drag) e.preventDefault(); });
+  svg.addEventListener("wheel", e => {
+    e.preventDefault();
+    const f = Math.exp(-e.deltaY * 0.0015), r = svg.getBoundingClientRect();
+    const mx = e.clientX - r.left, my = e.clientY - r.top;
+    view.x = mx - (mx - view.x) * f; view.y = my - (my - view.y) * f; view.k *= f; requestView();
+  }, {passive: false});
+  function zoomBy(f) {
+    const W = svg.clientWidth || 800, H = svg.clientHeight || 600;
+    view.x = W / 2 - (W / 2 - view.x) * f; view.y = H / 2 - (H / 2 - view.y) * f; view.k *= f; render();
+  }
+  document.getElementById("zoom-in").addEventListener("click", () => zoomBy(1.25));
+  document.getElementById("zoom-out").addEventListener("click", () => zoomBy(0.8));
+  // Back to the open group (the step's group in the tour) after panning away; fit all without one.
+  function frameGroup() {
+    if (layoutB) {
+      if (openGroup === null) return;
+      fetch("mark", {method: "POST", body: JSON.stringify({
+        network: data.export.network, focus: openGroup, nodes: [...highlight], frame_group: true, select: false,
+        groups: groups.map(g => ({id: g.id, nodes: g.nodes, color: g.color}))})}).catch(() => {});
+      return;
+    }
+    const g = groups.find(x => x.id === openGroup);
+    if (g) frameRect(g.rect); else fit();
+    render();
+  }
+  document.getElementById("zoom-group").addEventListener("click", frameGroup);
+  document.getElementById("frame-group-b").addEventListener("click", frameGroup);
+  document.getElementById("zoom-fit").addEventListener("click", () => { fit(); render(); });
+  document.addEventListener("keydown", e => {
+    if (/TEXTAREA|INPUT/.test(document.activeElement.tagName) || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "f" || e.key === "F") { fit(); render(); }
+    else if (e.key === "g" || e.key === "G") frameGroup();
+    else if (e.key === "+" || e.key === "=") zoomBy(1.25);
+    else if (e.key === "-") zoomBy(0.8);
+  });
+  document.getElementById("layout").addEventListener("click", () => setLayout(!layoutB));
+  document.getElementById("collapse").addEventListener("click", () => {
+    openGroup = null; selected = null; highlight = new Set(); tourIndex = null; fit(); render(); showHome();
+  });
+
+  // The side panel width: drag the splitter, or arrow keys on it; double-click resets.
+  // The width is remembered in this browser.
+  (function () {
+    const split = document.getElementById("splitter"), root = document.documentElement;
+    const MIN = 220, defaultWidth = () => window.innerWidth * 0.5;   // half the tab
+    const clamp = w => Math.round(Math.max(MIN, Math.min(window.innerWidth * 0.7, w)));
+    function setWidth(w, save) {
+      w = clamp(w);
+      root.style.setProperty("--side-w", w + "px");
+      split.setAttribute("aria-valuenow", w);
+      if (save) try { localStorage.setItem("tebiki.sideWidth", String(w)); } catch (e) { /* storage off */ }
+    }
+    let stored = null;
+    try { stored = parseFloat(localStorage.getItem("tebiki.sideWidth")); } catch (e) { /* storage off */ }
+    setWidth(stored > 0 ? stored : defaultWidth(), false);
+    let resizing = null;
+    split.addEventListener("pointerdown", e => {
+      e.preventDefault(); split.setPointerCapture(e.pointerId);
+      resizing = {x: e.clientX, w: info.getBoundingClientRect().width};
+      document.body.classList.add("resizing");
+    });
+    split.addEventListener("pointermove", e => { if (resizing) setWidth(resizing.w - (e.clientX - resizing.x), false); });
+    split.addEventListener("pointerup", () => {
+      if (!resizing) return;
+      resizing = null; document.body.classList.remove("resizing");
+      setWidth(info.getBoundingClientRect().width, true);
+    });
+    split.addEventListener("dblclick", () => {
+      try { localStorage.removeItem("tebiki.sideWidth"); } catch (e) { /* storage off */ }
+      setWidth(defaultWidth(), false);
+    });
+    split.addEventListener("keydown", e => {
+      const step = e.shiftKey ? 80 : 20, w = info.getBoundingClientRect().width;
+      if (e.key === "ArrowLeft") { e.preventDefault(); e.stopPropagation(); setWidth(w + step, true); }
+      if (e.key === "ArrowRight") { e.preventDefault(); e.stopPropagation(); setWidth(w - step, true); }
+    });
+    window.addEventListener("resize", () => setWidth(info.getBoundingClientRect().width, false));
+  })();
+
+  // Home: the lesson's intro, the tour button, and a list of all groups
+  // (so a group is reachable even when another box covers it).
+  function showHome() {
+    const les = data.lesson || {}, n = steps().length;
+    let h = les.title ? `<h2>${esc(les.title)}</h2>` : "";
+    if (les.intro) h += md(les.intro);
+    h += homeProgressHtml();
+    if (n) h += `<p><button type="button" data-tour="0">Start the tour (${n} steps)</button></p>`;
+    h += `<h3>Groups</h3><p class="muted">Click a group here or in the picture to expand it. Click a node to see its attributes.</p>
+      <ul class="glist">${groups.map(g => `<li><button type="button" data-group="${esc(g.id)}"><span class="gdot" style="background:${g.color}"></span>${esc(g.title)}</button></li>`).join("")}</ul>`;
+    info.innerHTML = h;
+    bindPanel();
+    bindReset();
+    info.querySelectorAll("[data-group]").forEach(b => b.addEventListener("click", () => {
+      const g = groups.find(x => x.id === b.dataset.group);
+      openGroup = g.id; highlight = new Set(); showGroup(g); render();
+    }));
+  }
+
+  function start(d) {
+    data = d;
+    const e = d.export;
+    document.getElementById("title").textContent = "Tebiki · " + e.network;
+    document.getElementById("meta").textContent =
+      (e.hda ? `${e.hda.type}${e.hda.version ? " v" + e.hda.version : ""} · ` : "") + `Houdini ${e.houdini}` +
+      (d.tebiki ? ` · Tebiki ${d.tebiki}` : "");
+    document.getElementById("warn").textContent = (d.warnings || []).length ? "⚠ " + d.warnings.join(" · ") : "";
+    if (d.lesson && d.lesson.title) document.getElementById("title").textContent = d.lesson.title;
+    buildGroups(); invalidate(); fit(); render(); showHome();
+    document.body.classList.toggle("live", LIVE);
+    let saved = null;
+    try { saved = localStorage.getItem("tebiki-layout"); } catch (e) {}
+    const asked = new URLSearchParams(location.search).get("layout") || saved;
+    if (asked === "b") setLayout(true);
+    document.getElementById("my-progress").hidden = !LIVE;
+    // ?step=<id>: opened from My progress at a step.
+    const want = new URLSearchParams(location.search).get("step"), at = want ? steps().findIndex(s => s.id === want) : -1;
+    if (at >= 0) showStep(at);
+    if (LIVE && d.lesson) loadProgress();
+    // An experiment may still run from before a reload: show it, but its step is unknown
+    // unless exactly one step matches its node and parm.
+    if (LIVE) fetch("experiment").then(r => r.json()).then(x => {
+      if (!x.active || !x.state) return;
+      const m = steps().map((s, i) => [s, i]).filter(([s]) => s.experiment && s.experiment.node === x.state.node && s.experiment.parm === x.state.parm);
+      exp.step = m.length === 1 ? m[0][1] : null;
+      setExperiment(x.active, x.state);
+    }).catch(() => {});
+  }
+  if (window.TEBIKI_DATA) start(window.TEBIKI_DATA);
+  else fetch("data.json" + location.search).then(r => r.json())
+    .then(d => { if (d.error) throw d.error; start(d); })
+    .catch(err => { info.innerHTML = `<p class="rem">Could not load data.json: ${esc(err)}</p>`; });
+})();
+</script>
+</body>
+</html>

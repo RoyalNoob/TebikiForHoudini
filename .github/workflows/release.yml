@@ -1,0 +1,30 @@
+# On a version tag (v0.1.0), build the release zip and attach it to a GitHub Release.
+# The tag must match __version__ in python/tebiki/__init__.py; build_release.py checks it.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Lesson tests
+        run: python -m unittest tests.test_lesson
+      - name: Build zip
+        id: build
+        run: echo "zip=$(python tools/build_release.py --tag '${{ github.ref_name }}' --out dist)" >> "$GITHUB_OUTPUT"
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "${{ github.ref_name }}" "${{ steps.build.outputs.zip }}"
+          --title "Tebiki ${{ github.ref_name }}" --generate-notes

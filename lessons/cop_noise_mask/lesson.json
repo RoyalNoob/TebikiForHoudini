@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "network": "/obj/noise_mask",
+  "source": {"hip": "scene.hip"},
+  "title": "A noise mask in Copernicus",
+  "topic": "Copernicus",
+  "intro": "A small Copernicus (COP) network: noise becomes a black-and-white mask, then a color image at half size.\n\nFor COP nodes, Tebiki shows each node's image type and resolution, and marks with **Δ** where the type or the resolution changes from the node's input.",
+  "groups": [
+    {"id": "make-mask", "title": "1. Make the mask",
+     "nodes": ["noise", "soften", "mask"],
+     "source": "networkbox", "status": "accepted"},
+    {"id": "color-and-size", "title": "2. Color and size",
+     "nodes": ["colorize", "shrink", "OUT"],
+     "source": "networkbox", "status": "accepted"}
+  ],
+  "steps": [
+    {"id": "noise-then-soften", "group": "make-mask", "title": "Noise, then soften it",
+     "nodes": ["noise", "soften"],
+     "body": "`noise` makes a **Mono** image: one channel per pixel. `soften` blurs it.\n\nClick each node and read its type and resolution in the panel.",
+     "links": [{"label": "Fractal Noise", "help": "/nodes/cop/fractalnoise"}, {"label": "Blur", "help": "/nodes/cop/blur"}],
+     "question": "The blur changes every pixel. Why does the view show no Δ on `soften`?",
+     "notes": "Δ marks a change of image type or resolution. The blur changes pixel values only: the image is still Mono, at the same size."},
+    {"id": "threshold-makes-the-mask", "group": "make-mask", "title": "A threshold makes the mask",
+     "nodes": ["mask"],
+     "body": "`mask` is a **Remap** with its operation set to **Threshold**: pixels above the threshold become white, the rest black.",
+     "links": [{"label": "Remap", "help": "/nodes/cop/remap"}],
+     "question": "What would the mask look like if `soften` were bypassed?",
+     "notes": "Raw noise changes fast from pixel to pixel, so the threshold would give many small specks with rough edges. Blurring first gives larger blobs with smooth edges."},
+    {"id": "mono-becomes-rgb", "group": "color-and-size", "title": "Mono becomes RGB",
+     "nodes": ["colorize"],
+     "body": "`colorize` maps each Mono value through a color ramp. Its output is **RGB**: three channels.\n\nThe view marks it with Δ Mono → RGB.",
+     "links": [{"label": "Mono to RGB", "help": "/nodes/cop/monotorgb"}],
+     "question": "Why keep the mask Mono until here, instead of making it RGB at the start?",
+     "notes": "One channel is a third of the memory and work of three. A mask needs only one value per pixel; color is added at the end."},
+    {"id": "half-size", "group": "color-and-size", "title": "Half size",
+     "nodes": ["shrink", "OUT"],
+     "body": "`shrink` is a **Resample**. Its `scale` sets the output size relative to its input, so the view shows Δ with the old and the new resolution.",
+     "links": [{"label": "Resample", "help": "/nodes/cop/resample"}],
+     "experiment": {"kind": "parm", "node": "shrink", "parm": "scale", "from": 0.5, "to": 0.25, "watch": "OUT",
+                    "predict": "Halve the scale again. What resolution do you expect at OUT, and does the image type change?"}}
+  ]
+}

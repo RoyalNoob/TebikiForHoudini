@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "network": "/stage",
+  "source": {"hip": "scene.hip"},
+  "title": "A ball, a box and a material in Solaris",
+  "topic": "Solaris",
+  "intro": "A small Solaris (LOP) network. Each node edits a USD stage: it adds prims, removes them, or changes prims that are already there.\n\nFor LOP nodes, Tebiki shows the prim count and marks each node with the prims it added (**+**), removed (**−**) or modified (**Δ**). Click a node to see the full prim paths.",
+  "groups": [
+    {"id": "geometry", "title": "1. Geometry",
+     "nodes": ["box", "ball", "scene"],
+     "source": "networkbox", "status": "accepted"},
+    {"id": "look", "title": "2. Look",
+     "nodes": ["materials", "assign", "dome", "OUT"],
+     "source": "networkbox", "status": "accepted"}
+  ],
+  "steps": [
+    {"id": "two-prims-one-stage", "group": "geometry", "title": "Two prims, one stage",
+     "nodes": ["box", "ball", "scene"],
+     "body": "`box` adds the prim `/box`, and `ball` adds `/ball`. `scene` is a **Merge**: it puts both on one stage.\n\nRead the prim count under each node.",
+     "links": [{"label": "Cube", "help": "/nodes/lop/cube"}, {"label": "Sphere", "help": "/nodes/lop/sphere"},
+               {"label": "Merge", "help": "/nodes/lop/merge"}],
+     "question": "`scene` has 2 prims, but the view shows no + on it. Why?",
+     "notes": "Both prims come from its inputs. The merge only combines them; it makes no prim of its own."},
+    {"id": "materials-are-prims-too", "group": "look", "title": "Materials are prims too",
+     "nodes": ["materials"],
+     "body": "`materials` is a **Material Library**. The material `red` inside it becomes prims on the stage, under `/materials`.\n\nClick the node to see the added prims and their types.",
+     "links": [{"label": "Material Library", "help": "/nodes/lop/materiallibrary"}],
+     "question": "One material in the library, but the node adds several prims. What are the extra ones?",
+     "notes": "`/materials` is a Scope that holds the materials. `/materials/red` is the Material, and the Shader prims under it are its shaders: the MaterialX surface and a preview shader for the viewport."},
+    {"id": "assign-modifies-a-prim", "group": "look", "title": "Assigning modifies a prim",
+     "nodes": ["assign"],
+     "body": "`assign` is an **Assign Material**. It adds no prim: it binds `/materials/red` to `/ball`. So the view shows `ball` as **modified**.",
+     "links": [{"label": "Assign Material", "help": "/nodes/lop/assignmaterial"}],
+     "experiment": {"kind": "parm", "node": "assign", "parm": "primpattern1", "from": "/ball", "to": "/box",
+                    "predict": "Assign the material to `/box` instead. Which prim will the view show as modified, and does the prim count change?"}},
+    {"id": "light-and-output", "group": "look", "title": "A light, and the output",
+     "nodes": ["dome", "OUT"],
+     "body": "`dome` adds a dome light at `/lights/dome`, with the `/lights` prim above it. `OUT` is a **Null**: it marks the end of the network.",
+     "links": [{"label": "Dome Light", "help": "/nodes/lop/domelight"}],
+     "question": "Why does `OUT` show no +, − or Δ?",
+     "notes": "A Null passes the stage on without changing it."}
+  ]
+}

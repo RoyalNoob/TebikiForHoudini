@@ -1,0 +1,415 @@
+"""Houdini test for tebiki.core and tebiki.export. Run with hython:
+
+    hython tests/hou_test_core.py
+"""
+import json
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "python"))
+
+import hou  # noqa: E402
+
+from tebiki import core as C  # noqa: E402
+from tebiki import export as E  # noqa: E402
+
+
+class CoreTests(unittest.TestCase):
+    def setUp(self):
+        hou.hipFile.clear(suppress_save_prompt=True)
+        geo = hou.node("/obj").createNode("geo", "geo1")
+        self.grid = geo.createNode("grid")
+        self.scatter = geo.createNode("scatter")
+        self.scatter.setFirstInput(self.grid)
+        wrangle = geo.createNode("attribwrangle")
+        wrangle.setFirstInput(self.scatter)
+        wrangle.parm("snippet").set('f@speed = 1; setpointgroup(0, "fast", @ptnum, 1);')
+        delete = geo.createNode("attribdelete")
+        delete.setFirstInput(wrangle)
+        delete.parm("ptdel").set("speed")
+        delete.setDisplayFlag(True)
+        self.cache = C.AttributeStateCache()
+
+    def test_added_and_removed(self):
+        states = self.cache.refresh("/obj/geo1")["states"]
+        self.assertEqual(states["attribwrangle1"]["added"]["attributes"]["point"], ["speed"])
+        self.assertEqual(states["attribwrangle1"]["added"]["groups"]["point"], ["fast"])
+        self.assertEqual(states["attribdelete1"]["removed"]["attributes"]["point"], ["speed"])
+        self.assertEqual(states["scatter1"]["delta"]["points"], 900)
+
+    def test_values(self):
+        geo = hou.node("/obj/geo1")
+        vals = geo.createNode("attribwrangle", "vals")
+        vals.setFirstInput(self.grid)  # 100 points
+        vals.parm("snippet").set('f@speed = @ptnum; s@tag = @ptnum % 2 ? "odd" : "even"; '
+                                 'f[]@arr = array(1.0); setdetailattrib(0, "total", 7);')
+        values = self.cache.refresh("/obj/geo1")["states"]["vals"]["values"]
+        self.assertEqual(values["point"]["speed"], {"min": [0], "max": [99], "mean": [49.5]})
+        self.assertEqual(values["point"]["tag"], {"unique": 2})
+        self.assertEqual(values["point"]["P"]["mean"], [0, 0, 0])  # float noise rounded away
+        self.assertNotIn("arr", values["point"])
+        self.assertEqual(values["detail"]["total"], {"value": [7]})
+
+    def test_cache_and_staleness(self):
+        first = self.cache.refresh("/obj/geo1")
+        self.assertIs(self.cache.refresh("/obj/geo1"), first)
+        self.assertEqual(self.cache.compute_count, 1)
+        self.assertFalse(self.cache.is_stale("/obj/geo1"))
+
+        self.scatter.parm("npts").set(500)
+        self.assertTrue(self.cache.is_stale("/obj/geo1"))
+        self.assertEqual(self.cache.snapshot("/obj/geo1")["serial"], first["serial"])
+        self.assertTrue(self.scatter.needsToCook(), "snapshot/is_stale must not cook")
+
+        self.assertEqual(self.cache.refresh("/obj/geo1")["states"]["scatter1"]["points"], 500)
+        self.scatter.setName("scatterPts")
+        self.assertTrue(self.cache.is_stale("/obj/geo1"))
+
+    def test_export(self):
+        ex = E.export_network("/obj/geo1", with_attributes=True)
+        json.dumps(ex)
+        self.assertEqual([n["name"] for n in ex["nodes"]],
+                         ["grid1", "scatter1", "attribwrangle1", "attribdelete1"])
+        self.assertEqual(ex["nodes"][1]["inputs"][0]["from"], "grid1")
+
+
+class ExperimentTests(unittest.TestCase):
+    def setUp(self):
+        from tebiki import experiment
+        self.X = experiment
+        hou.hipFile.clear(suppress_save_prompt=True)
+        geo = hou.node("/obj").createNode("geo", "geo1")
+        grid = geo.createNode("grid")
+        self.scatter = geo.createNode("scatter")
+        self.scatter.setFirstInput(grid)
+        self.scatter.parm("npts").set(321)
+        self.out = geo.createNode("null")
+        self.out.setFirstInput(self.scatter)
+        self.out.setDisplayFlag(True)
+        self.spec = {"kind": "parm", "node": "scatter1", "parm": "npts", "from": 200, "to": 1000}
+
+    def test_cycle(self):
+        exp = self.X.Experiment("/obj/geo1", self.spec, cache=C.AttributeStateCache())
+        exp.start()
+        self.assertTrue(self.scatter.isDisplayFlagSet())
+        self.assertEqual(exp.state()["observed"], 200)
+        self.scatter.parm("npts").set(1000)  # the learner's action
+        state = exp.state()
+        self.assertTrue(state["reached"])
+        self.assertEqual((state["before"]["points"], state["after"]["points"]), (200, 1000))
+        self.assertIn("P", state["before"]["values"]["point"])  # values travel with before/after
+        self.assertIn("P", state["after"]["values"]["point"])
+        exp.restore()
+        self.assertEqual(self.scatter.parm("npts").eval(), 321)
+        self.assertTrue(self.out.isDisplayFlagSet())
+        serial = exp.state()["serial"]
+        self.scatter.parm("npts").set(5)
+        self.assertEqual(exp.state()["serial"], serial, "callback must be removed")
+
+    def test_slider_tolerance(self):
+        spec = {"kind": "parm", "node": "grid1", "parm": "sizex", "from": 10.0, "to": 20.0}
+        exp = self.X.Experiment("/obj/geo1", spec, cache=C.AttributeStateCache())
+        exp.start()
+        hou.node("/obj/geo1/grid1").parm("sizex").set(20.3)
+        self.assertTrue(exp.state()["reached"])
+        hou.node("/obj/geo1/grid1").parm("sizex").set(25.0)
+        self.assertFalse(exp.state()["reached"])
+        exp.restore()
+
+    def test_watch_node(self):
+        """A control parm drives the network; the result is displayed and counted on "watch"."""
+        self.out.setDisplayFlag(False)
+        self.scatter.setDisplayFlag(True)
+        spec = dict(self.spec, watch="null1")
+        exp = self.X.Experiment("/obj/geo1", spec, cache=C.AttributeStateCache())
+        exp.start()
+        self.assertTrue(self.out.isDisplayFlagSet())
+        self.scatter.parm("npts").set(1000)
+        state = exp.state()
+        self.assertEqual(state["watch"], "null1")
+        self.assertEqual((state["before"]["points"], state["after"]["points"]), (200, 1000))
+        exp.restore()
+        self.assertTrue(self.scatter.isDisplayFlagSet())
+
+    def test_refuses_expression(self):
+        self.scatter.parm("npts").setExpression("$F*10")
+        with self.assertRaises(self.X.ExperimentError):
+            self.X.Experiment("/obj/geo1", self.spec).start()
+
+
+class CopTests(unittest.TestCase):
+    """Copernicus networks: per-node layer state, its changes, and an experiment."""
+
+    def setUp(self):
+        hou.hipFile.clear(suppress_save_prompt=True)
+        self.cop = hou.node("/obj").createNode("copnet", "cops")
+        noise = self.cop.createNode("fractalnoise", "noise")
+        rgb = self.cop.createNode("monotorgb", "rgb")
+        rgb.setInput(0, noise)
+        self.shrink = self.cop.createNode("resample", "shrink")
+        self.shrink.setInput(0, rgb)
+        self.shrink.parm("scale").set(0.5)
+        self.out = self.cop.createNode("null", "OUT")
+        self.out.setInput(0, self.shrink)
+        self.out.setDisplayFlag(True)
+        self.cop.createNode("blur", "orphan")  # no input: a cook error
+        self.cache = C.AttributeStateCache()
+
+    def test_states(self):
+        states = self.cache.refresh("/obj/cops")["states"]
+        self.assertEqual(states["noise"]["summary"], "1024×1024 Mono")
+        self.assertEqual(states["noise"]["changes"], [])
+        self.assertEqual(states["rgb"]["changes"], ["Mono → RGB"])
+        self.assertEqual(states["rgb"]["outputs"][0]["channels"], 3)
+        self.assertEqual(states["shrink"]["changes"], ["1024×1024 → 512×512"])
+        self.assertEqual(states["OUT"]["summary"], "512×512 RGB")
+        st = states["rgb"]["outputs"][0]["stats"]
+        self.assertEqual(len(st["min"]), 3)
+        self.assertTrue(all(lo <= m <= hi for lo, m, hi in zip(st["min"], st["mean"], st["max"])))
+        self.assertIn("error", states["orphan"])
+        json.dumps(E.export_network("/obj/cops", with_attributes=True))
+
+    def test_cache_and_staleness(self):
+        self.cache.refresh("/obj/cops")
+        self.assertFalse(self.cache.is_stale("/obj/cops"))
+        self.shrink.parm("scale").set(0.25)
+        self.assertTrue(self.cache.is_stale("/obj/cops"))
+        self.assertEqual(self.cache.refresh("/obj/cops")["states"]["OUT"]["summary"], "256×256 RGB")
+
+    def test_experiment(self):
+        """COP nodes have a display flag but no render flag."""
+        from tebiki import experiment
+        spec = {"kind": "parm", "node": "shrink", "parm": "scale", "from": 0.5, "to": 0.25, "watch": "OUT"}
+        exp = experiment.Experiment("/obj/cops", spec, cache=self.cache)
+        exp.start()
+        self.shrink.parm("scale").set(0.25)
+        state = exp.state()
+        self.assertTrue(state["reached"])
+        self.assertEqual((state["before"]["summary"], state["after"]["summary"]), ("512×512 RGB", "256×256 RGB"))
+        exp.restore()
+        self.assertEqual(self.shrink.parm("scale").eval(), 0.5)
+        self.assertTrue(self.out.isDisplayFlagSet())
+
+
+class LopTests(unittest.TestCase):
+    """Solaris networks: prims added, removed and modified per node, and an experiment."""
+
+    def setUp(self):
+        hou.hipFile.clear(suppress_save_prompt=True)
+        stage = hou.node("/stage")
+        box = stage.createNode("cube", "box")
+        ball = stage.createNode("sphere", "ball")
+        scene = stage.createNode("merge", "scene")
+        scene.setInput(0, box)
+        scene.setInput(1, ball)
+        mats = stage.createNode("materiallibrary", "materials")
+        mats.setInput(0, scene)
+        mats.createNode("mtlxstandard_surface", "red")
+        self.assign = stage.createNode("assignmaterial", "assign")
+        self.assign.setInput(0, mats)
+        self.assign.parm("primpattern1").set("/ball")
+        self.assign.parm("matspecpath1").set("/materials/red")
+        self.prune = stage.createNode("prune", "prune")
+        self.prune.setInput(0, self.assign)
+        self.prune.parm("primpattern1").set("/box")
+        self.prune.parm("method").set("deactivate")
+        out = stage.createNode("null", "OUT")
+        out.setInput(0, self.prune)
+        out.setDisplayFlag(True)
+        stage.createNode("assignmaterial", "orphan")  # no input: a cook error
+        self.cache = C.AttributeStateCache()
+
+    def paths(self, state, key):
+        return [p if isinstance(p, str) else p["path"] for p in state[key]]
+
+    def test_states(self):
+        states = self.cache.refresh("/stage")["states"]
+        self.assertEqual(self.paths(states["box"], "added"), ["/box"])
+        self.assertEqual(states["box"]["summary"], "1 prim")
+        for name in ("scene", "OUT"):  # pass-through nodes change no prim
+            self.assertEqual((states[name]["added"], states[name]["removed"], states[name]["modified"]),
+                             ([], [], []), name)
+        self.assertIn("/materials/red", self.paths(states["materials"], "added"))
+        self.assertEqual(self.paths(states["assign"], "modified"), ["/ball"])
+        self.assertEqual(states["prune"]["removed"], ["/box"])
+        self.assertIn("error", states["orphan"])
+        json.dumps(E.export_network("/stage", with_attributes=True))
+
+    def test_experiment(self):
+        from tebiki import experiment
+        spec = {"kind": "parm", "node": "assign", "parm": "primpattern1", "from": "/ball", "to": "/box"}
+        exp = experiment.Experiment("/stage", spec, cache=self.cache)
+        exp.start()
+        self.assign.parm("primpattern1").set("/box")
+        state = exp.state()
+        self.assertTrue(state["reached"])
+        self.assertEqual((state["before"]["modified"], state["after"]["modified"]), (["/ball"], ["/box"]))
+        exp.restore()
+        self.assertEqual(self.assign.parm("primpattern1").eval(), "/ball")
+
+
+class TopTests(unittest.TestCase):
+    """TOP networks: work items read as they are. Tebiki never cooks a TOP network."""
+
+    def setUp(self):
+        hou.hipFile.clear(suppress_save_prompt=True)
+        self.top = hou.node("/obj").createNode("topnet", "tops")
+        self.start = self.top.createNode("genericgenerator", "start")
+        self.start.parm("itemcount").set(1)
+        self.wedge = self.top.createNode("wedge", "wedge")
+        self.wedge.setInput(0, self.start)
+        self.wedge.parm("wedgecount").set(3)
+        self.collect = self.top.createNode("waitforall", "collect")
+        self.collect.setInput(0, self.wedge)
+        self.collect.setDisplayFlag(True)
+        self.cache = C.AttributeStateCache()
+
+    def test_never_cooks(self):
+        states = self.cache.refresh("/obj/tops")["states"]
+        self.assertEqual(states["wedge"]["summary"], "0 items (not cooked)")
+        E.export_network("/obj/tops", with_attributes=True)
+        self.assertEqual([n.cookCount() for n in (self.start, self.wedge, self.collect)], [0, 0, 0])
+        self.assertNotIn("localscheduler", states)
+
+    def test_states_after_cook(self):
+        self.cache.refresh("/obj/tops")
+        self.collect.cookWorkItems(block=True)  # the learner's cook
+        self.assertTrue(self.cache.is_stale("/obj/tops"))
+        states = self.cache.refresh("/obj/tops")["states"]
+        self.assertEqual(states["wedge"]["summary"], "3 items · 3 cooked")
+        self.assertIn("wedgeindex", states["wedge"]["added"])
+        self.assertEqual(len(states["wedge"]["items"][0]["from"]), 1)
+        self.assertTrue(states["wedge"]["items"][0]["from"][0].startswith("start_"))
+        self.assertEqual(states["collect"]["added"], ["partitionsize"])
+        part = states["collect"]["items"][0]
+        self.assertTrue(part["partition"])
+        self.assertEqual(len(part["from"]), 3)
+        json.dumps(states)
+
+    def test_experiment_refreshes_after_cook(self):
+        from tebiki import experiment
+        self.collect.cookWorkItems(block=True)
+        spec = {"kind": "parm", "node": "wedge", "parm": "wedgecount", "from": 3, "to": 5, "watch": "collect"}
+        exp = experiment.Experiment("/obj/tops", spec, cache=self.cache)
+        exp.start()
+        self.addCleanup(exp.restore)
+        self.assertEqual(exp.state()["before"]["count"], 1)
+        cooks = [n.cookCount() for n in (self.start, self.wedge, self.collect)]
+        self.wedge.parm("wedgecount").set(5)  # the old items stay until the learner cooks
+        self.assertEqual([n.cookCount() for n in (self.start, self.wedge, self.collect)], cooks,
+                         "the experiment must not cook")
+        serial = exp.state()["serial"]
+        self.collect.cookWorkItems(block=True)  # the learner cooks; the experiment hears it
+        import time
+        for _ in range(100):  # PDG sends CookComplete from its own thread, after the cook returns
+            if exp.state()["serial"] > serial:
+                break
+            time.sleep(0.05)
+        self.assertEqual(self.cache.snapshot("/obj/tops")["states"]["wedge"]["count"], 5)
+        self.assertEqual(exp.state()["after"]["count"], 1)
+        exp.restore()
+        self.assertEqual(self.wedge.parm("wedgecount").eval(), 3)
+
+
+class CodeTests(unittest.TestCase):
+    """Code parms in the export, and step lines checked against them."""
+
+    def setUp(self):
+        hou.hipFile.clear(suppress_save_prompt=True)
+        self.geo = hou.node("/obj").createNode("geo", "geo1")
+        grid = self.geo.createNode("grid")
+        self.wrangle = self.geo.createNode("attribwrangle", "shade")
+        self.wrangle.setFirstInput(grid)
+        self.wrangle.parm("snippet").set('// `$HIP` stays as written\nf@speed = 1;\nv@Cd = {1, 0, 0};')
+        self.cl = self.geo.createNode("opencl", "kernel")
+        self.cl.setFirstInput(self.wrangle)
+        self.cl.parm("kernelcode").set("kernel void k() {}\n")
+
+    def test_export_code(self):
+        nodes = {n["name"]: n for n in E.export_network("/obj/geo1")["nodes"]}
+        self.assertEqual(nodes["shade"]["code"], [{"parm": "snippet", "lang": "vex",
+                                                   "text": self.wrangle.parm("snippet").unexpandedString()}])
+        self.assertIn("`$HIP`", nodes["shade"]["code"][0]["text"])  # never expanded
+        self.assertEqual([c["parm"] for c in nodes["kernel"]["code"]], ["kernelcode"])  # not generatedcode
+        self.assertEqual(nodes["kernel"]["code"][0]["lang"], "opencl")
+        self.assertNotIn("code", nodes["grid1"])
+        self.assertEqual(self.wrangle.cookCount(), 0, "reading code must not cook")
+
+    def test_check_lines(self):
+        import tempfile
+        from tebiki import scene
+        lesson = {"schema": 1, "network": "/obj/geo1", "source": {"hip": "scene.hip"},
+                  "groups": [{"id": "g", "title": "", "nodes": ["grid1", "shade", "kernel"],
+                              "source": "manual", "status": "accepted"}],
+                  "steps": [{"group": "g", "nodes": ["shade"], "lines": [2, 3]},
+                            {"group": "g", "nodes": ["shade"], "lines": [2, 9]},
+                            {"group": "g", "nodes": ["grid1"], "lines": [1, 1]}]}
+        with tempfile.TemporaryDirectory() as folder:
+            hou.hipFile.save(os.path.join(folder, "scene.hip").replace("\\", "/"))
+            errors, warnings = scene.check_scene(os.path.join(folder, "lesson.json"), lesson)
+            hou.hipFile.clear(suppress_save_prompt=True)
+        line_warnings = [w for w in warnings if "lines" in w]
+        self.assertEqual(len(line_warnings), 2, warnings)
+        self.assertIn("steps[1] lines 2-9: shade/snippet has only 3 lines", line_warnings)
+        self.assertIn("steps[2] lines: node 'grid1' has no code", line_warnings)
+
+
+class SceneCheckTests(unittest.TestCase):
+    def test_check_scene(self):
+        import tempfile
+        from tebiki import scene
+        hou.hipFile.clear(suppress_save_prompt=True)
+        geo = hou.node("/obj").createNode("geo", "geo1")
+        grid = geo.createNode("grid")
+        scatter = geo.createNode("scatter")
+        scatter.setFirstInput(grid)
+        scatter.parm("npts").set(321)
+        grid.parm("sizex").setExpression("$F")
+        broken = geo.createNode("attribwrangle", "broken")
+        broken.parm("snippet").set("this is not vex;")
+        box = geo.createNetworkBox()
+        box.addNode(grid)
+        box.addNode(broken)
+        lesson = {"schema": 1, "network": "/obj/geo1", "source": {"hip": "scene.hip"},
+                  "groups": [{"id": "g", "title": "", "nodes": ["grid1", "scatter1"],
+                              "source": "networkbox", "status": "accepted"}],
+                  "steps": [{"group": "g", "nodes": ["gone1"]},
+                            {"group": "g", "experiment": {"kind": "parm", "node": "scatter1", "parm": "npts",
+                                                          "from": 200, "to": 500}},
+                            {"group": "g", "experiment": {"kind": "parm", "node": "scatter1", "parm": "nope",
+                                                          "from": 1, "to": 2}},
+                            {"group": "g", "experiment": {"kind": "parm", "node": "grid1", "parm": "sizex",
+                                                          "from": 1, "to": 2}}]}
+        with tempfile.TemporaryDirectory() as folder:
+            hou.hipFile.save(os.path.join(folder, "scene.hip").replace("\\", "/"))
+            hou.hipFile.clear(suppress_save_prompt=True)
+            errors, warnings = scene.check_scene(os.path.join(folder, "lesson.json"), lesson)
+            hou.hipFile.clear(suppress_save_prompt=True)
+        text = "\n".join(errors + warnings)
+        self.assertEqual(len(errors), 3, errors)  # gone1, parm nope, sizex expression
+        self.assertTrue(any("gone1" in e for e in errors))
+        self.assertTrue(any("nope" in e for e in errors))
+        self.assertTrue(any("sizex" in e and "expression" in e for e in errors))
+        self.assertIn("'broken' has cook errors", text)
+        self.assertIn("'from' is 200, the scene has 321", text)
+        self.assertIn("not in box", text)       # scatter1 is outside the box
+        self.assertIn("also has: broken", text)
+
+
+class ServerTests(unittest.TestCase):
+    def test_own_server_beside_another_tool(self):
+        """Another tool (such as the fxhoudini MCP) started a web server first, on
+        another port: Tebiki still gets its own on 8100, and the other one keeps working."""
+        import hwebserver
+        import urllib.request
+        from tebiki import host
+        hwebserver.urlHandler("/other")(lambda request: hwebserver.Response("other"))
+        hwebserver.run(port=8105, in_background=True)
+        self.assertEqual(host.start_server(8100), "http://127.0.0.1:8100/walk/")
+        with urllib.request.urlopen("http://127.0.0.1:8105/other", timeout=2) as r:
+            self.assertEqual(r.read(), b"other")
+
+
+if __name__ == "__main__":
+    unittest.main()

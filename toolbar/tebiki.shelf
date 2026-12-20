@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<shelfDocument>
+  <toolshelf name="tebiki" label="Tebiki">
+    <memberTool name="tebiki_start_lesson"/>
+    <memberTool name="tebiki_open_view"/>
+    <memberTool name="tebiki_progress"/>
+    <memberTool name="tebiki_reset_progress"/>
+  </toolshelf>
+
+  <tool name="tebiki_start_lesson" label="Start Lesson" icon="MISC_tutorials">
+    <helpText><![CDATA[Pick a Tebiki lesson from a list. Tebiki builds or opens its scene and shows the lesson view.]]></helpText>
+    <script scriptType="python"><![CDATA[
+import importlib
+import tebiki.lesson
+import tebiki.progress
+import tebiki.scene
+import tebiki.host
+importlib.reload(tebiki.lesson)
+importlib.reload(tebiki.progress)
+importlib.reload(tebiki.scene)
+importlib.reload(tebiki.host)
+tebiki.host.choose_lesson()
+]]></script>
+  </tool>
+
+  <tool name="tebiki_open_view" label="Tebiki View" icon="PANETYPES_help_browser">
+    <helpText><![CDATA[Open the Tebiki teaching view of the current network in a Help Browser pane.]]></helpText>
+    <script scriptType="python"><![CDATA[
+import importlib
+import tebiki.progress
+import tebiki.host
+importlib.reload(tebiki.progress)
+importlib.reload(tebiki.host)
+tebiki.host.open_view()
+]]></script>
+  </tool>
+
+  <tool name="tebiki_progress" label="Tebiki Progress" icon="BUTTONS_list_info">
+    <helpText><![CDATA[Show your progress in all Tebiki lessons, grouped by topic, with the steps to review.]]></helpText>
+    <script scriptType="python"><![CDATA[
+import importlib
+import tebiki.lesson
+import tebiki.progress
+import tebiki.scene
+import tebiki.host
+importlib.reload(tebiki.lesson)
+importlib.reload(tebiki.progress)
+importlib.reload(tebiki.scene)
+importlib.reload(tebiki.host)
+tebiki.host.open_progress()
+]]></script>
+  </tool>
+
+  <tool name="tebiki_reset_progress" label="Reset Progress" icon="BUTTONS_reload">
+    <helpText><![CDATA[Reset all Tebiki progress: clears every rating and prediction in all lessons, after asking.]]></helpText>
+    <script scriptType="python"><![CDATA[
+import importlib
+import tebiki.progress
+import tebiki.host
+importlib.reload(tebiki.progress)
+importlib.reload(tebiki.host)
+tebiki.host.reset_all_progress()
+]]></script>
+  </tool>
+</shelfDocument>

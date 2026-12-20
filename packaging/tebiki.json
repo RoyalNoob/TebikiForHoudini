@@ -1,0 +1,4 @@
+{
+  "comment": "Release pointer: lives in houdini22.0/packages/ next to the tebiki/ folder and loads tebiki/tebiki.json.",
+  "package_path": "$HOUDINI_PACKAGE_PATH/tebiki"
+}
