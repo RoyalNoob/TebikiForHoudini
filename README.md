@@ -63,7 +63,7 @@ In the view, click a group to open it, click a node to see its attributes, and c
 
 ## Writing a lesson
 
-A lesson is a folder with a `lesson.json`.
+A lesson is a folder with a `lesson.json`. If you use an AI coding agent that supports Agent Skills, this repository includes a lesson-authoring skill at `.agents/skills/tebiki-lesson/SKILL.md`.
 
 ### Where lessons live
 

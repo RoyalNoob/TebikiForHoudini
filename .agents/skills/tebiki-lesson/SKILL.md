@@ -17,7 +17,9 @@ Read these before you write a lesson, every time. Do not rely on a copy of the s
 
 ## Commands
 
-Run them from the repo root with `python` on `PYTHONPATH` (in Git Bash: `PYTHONPATH="$(cygpath -w "$PWD/python")"`).
+Run them from the repo root with `python` on `PYTHONPATH`:
+- PowerShell: `$env:PYTHONPATH = "$PWD\python"`
+- Bash / macOS / Linux: `PYTHONPATH="$PWD/python"` (in Git Bash on Windows: `PYTHONPATH="$(cygpath -w "$PWD/python")"`)
 
 ```
 python -m tebiki.lesson check <lesson.json>            # offline: schema, source file, links, step nodes in group
@@ -25,15 +27,15 @@ hython -m tebiki.lesson check --scene <lesson.json>    # loads the scene: missin
 python -m tebiki.lesson add-ids <lesson.json>          # ids for steps that have none, then runs check
 ```
 
-`hython` is in `$HFS/bin` (for example `C:/Program Files/Side Effects Software/Houdini 22.0.508/bin/hython.exe`). Errors (exit code 1) break the lesson for the learner: fix them. Read every warning and fix it or tell the teacher why it stays.
+`hython` is in `$HFS/bin` (for example `C:/Program Files/Side Effects Software/Houdini 22.0.xxx/bin/hython.exe`). Errors (exit code 1) break the lesson for the learner: fix them. Read every warning and fix it or tell the teacher why it stays.
 
 ## Workflow
 
-1. **Find the network.** Open the scene or install the HDA the teacher names. Work on the real network. Build a sample network only when the teacher asks; then follow the Houdini MCP rules (`build_network`, never move existing nodes).
+1. **Find the network.** Open the scene or install the HDA the teacher names. Work on the real network. Build a sample network only when the teacher asks, and never move existing nodes.
 2. **Scaffold.** Create `<lessons folder>/<slug>/lesson.json`, starting from `tebiki.lesson.new_lesson(network)`. The lessons folder is one of those the README lists (ask which, if unclear). Set `source`, `title`, `topic`, `intro`. Each network box becomes a group with `"source": "networkbox", "status": "accepted"`. Where there are no boxes, propose groups with `"source": "llm", "status": "draft"`. A group you put together yourself (a box plus nodes outside it, or a doc section with no box) gets `"source": "manual", "status": "draft"`. `check --scene` compares only `networkbox` groups with their box; to keep that check, put a node outside a box in its own small `manual` group instead.
 3. **Draft steps**, one group at a time, in the order the data flows. Then run `add-ids`. Never change the id of an existing step: learners' progress is stored per id.
-4. **Check.** Run `check`, then `check --scene` (with hython, or through the Houdini MCP). Fix the errors before you go on.
-5. **Preview**, when Houdini with the Houdini MCP is running: call `tebiki.host.start_lesson(path)` there and take a screenshot of the view. Walk the tour once.
+4. **Check.** Run `check`, then `check --scene` (with `hython`, or through a connected Houdini MCP). Fix the errors before you go on.
+5. **Preview**, when Houdini is running with a connected Houdini MCP: call `tebiki.host.start_lesson(path)` there and take a screenshot of the view. Walk the tour once.
 6. **Hand over.** List what you drafted: groups still `draft`, every step you wrote or changed (steps have no status field), and every `notes` answer that is your own reasoning, not stated in the network or a doc. Ask the teacher to accept or edit each one. Do not set a group to `accepted` yourself.
 
 When you edit an existing lesson, change only the lines you need, keep its line endings, and keep its ids.
@@ -42,7 +44,7 @@ When you edit an existing lesson, change only the lines you need, keep its line 
 
 Teams often have a write-up of the network. Converting it is faster than starting from the network.
 
-First list what the scene really has: in hython or the Houdini MCP, `tebiki.export.export_network(path)` gives the boxes, the nodes outside any box and each node's type. Read the values (and expressions) of the control parms with `node.parm(name).eval()`. Map from that list: the doc gives the *why*, the scene gives the names and values. Steps 2 and 3 then follow this mapping:
+First list what the scene really has: in `hython` (or a connected Houdini MCP), `tebiki.export.export_network(path)` gives the boxes, the nodes outside any box and each node's type. Read the values (and expressions) of the control parms with `node.parm(name).eval()`. Map from that list: the doc gives the *why*, the scene gives the names and values. Steps 2 and 3 then follow this mapping:
 
 | In the breakdown | In the lesson |
 |---|---|
@@ -62,10 +64,10 @@ Every fact you take from the doc must be checked against the live network: docs 
 - Simple English: short sentences, one idea per step.
 - `body`: at most 3 short paragraphs, or 1 paragraph and a list with one line per node. Node and attribute names in `` `code` ``.
 - Each step highlights 1 to 5 nodes. Roughly one step per 10 nodes.
-- `question` asks for a **prediction or an explanation**, never for recall. Good: "Why is the second Blast needed, if the first already kept only the plates?", "What would go wrong if `orient` stayed on the pipe points?". The answer goes in `notes`.
+- `question` asks for a **prediction or an explanation**, never for recall. Good: "Why does `uv` need to be computed before the deformation, not after?", "What changes if `orient` is deleted before Copy to Points?". The answer goes in `notes`.
 - Copy few exact numbers (ranges, angles, counts) from the network: no check sees them go stale. When a number matters, ask the learner to read it in the view or the parm.
-- An experiment changes one parm from its value in the scene (`from`) to `to`. `predict` names what to watch ("Do the dots keep their places?"). The parm must not have an expression or keyframes. Experiments on a control null in another group are fine.
-- Link the Houdini help page (`"help": "/nodes/<context>/<type>"`, such as `/nodes/sop/blast` or `/nodes/out/filmboxfbx`) of each node type the first time it appears.
+- An experiment changes one parm from its value in the scene (`from`) to `to`. `predict` names what to watch ("Do the dots keep their places?"). The parm must not have an expression or keyframes. When `node` is a control null in another group, set `"watch"` to the output node whose result the learner should observe. On a TOP network, remind the learner to cook after changing the parm.
+- Link the Houdini help page (`"help": "/nodes/<context>/<type>"`, such as `/nodes/sop/blast`, `/nodes/cop/noise`, `/nodes/lop/copytopoints`, or `/nodes/top/wedge`) of each node type the first time it appears.
 - Do not count steps or experiments in `intro` ("At three steps you..."): the count goes stale when a step changes.
-- VEX: explain the wrangles that are in the network, quoting short lines in backticks. Do not rewrite them, and do not add wrangles to the network.
+- Code nodes (VEX wrangles, OpenCL, Python): explain the code that is in the network, using `"lines": [first, last]` (1-based, on the step's first node) to highlight the relevant lines in the view and quoting short expressions in backticks. Do not rewrite or add code nodes to the network.
 - Add network boxes or sticky notes to the network only after the teacher agrees.
