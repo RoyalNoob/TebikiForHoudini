@@ -78,6 +78,8 @@ class Experiment(object):
         watch = network.node(self.watch)
         if watch is None:
             raise ExperimentError("watch node %r not found in %s" % (self.watch, network.path()))
+        if isinstance(watch, hou.DopNode):
+            raise ExperimentError("experiments on a DOP network are not supported yet")
         flags = {}
         for child in network.children():
             if hasattr(child, "isDisplayFlagSet"):

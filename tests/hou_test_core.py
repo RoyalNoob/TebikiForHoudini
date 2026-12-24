@@ -411,5 +411,72 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(r.read(), b"other")
 
 
+class DopTests(unittest.TestCase):
+    def setUp(self):
+        hou.hipFile.clear(suppress_save_prompt=True)
+        box = hou.node("/obj").createNode("geo", "geo1").createNode("box")
+        self.dop = hou.node("/obj").createNode("dopnet", "sim")
+        self.rock = self.dop.createNode("rbdobject", "rock")
+        self.rock.parm("soppath").set(box.path())
+        self.solver = self.dop.createNode("rbdsolver", "solver")
+        self.solver.setInput(0, self.rock)
+        self.grav = self.dop.createNode("gravity", "grav")
+        self.grav.setInput(0, self.solver)
+        self.dop.node("file_output").setInput(0, self.grav)
+        self.cache = C.AttributeStateCache()
+
+    def play(self, first, last):
+        for f in range(first, last + 1):
+            hou.setFrame(f)
+            self.dop.simulation().objects()  # what a viewport does: simulates to this frame
+
+    def test_never_simulates(self):
+        hou.setFrame(10)
+        states = self.cache.refresh("/obj/sim")["states"]
+        self.assertEqual(states["grav"]["summary"], "not simulated")
+        E.export_network("/obj/sim", with_attributes=True)
+        self.assertEqual((self.grav.cookCount(), self.dop.simulation().memoryUsage()), (0, 0))
+        hou.setFrame(1)
+        self.play(1, 3)
+        hou.setFrame(20)
+        time, cooks = self.dop.simulation().time(), self.grav.cookCount()
+        state = self.cache.refresh("/obj/sim")["states"]["grav"]
+        E.export_network("/obj/sim", with_attributes=True)
+        self.assertEqual((self.dop.simulation().time(), self.grav.cookCount()), (time, cooks))
+        self.assertEqual(state["frame"], 3)
+        self.assertTrue(hou.simulationEnabled())
+
+    def test_simulation_switch_is_kept(self):
+        hou.setSimulationEnabled(False)
+        try:
+            self.cache.refresh("/obj/sim")
+            self.assertFalse(hou.simulationEnabled())
+        finally:
+            hou.setSimulationEnabled(True)
+
+    def test_objects_and_data_per_node(self):
+        self.dop.parm("startframe").set(5)
+        self.play(5, 7)
+        states = self.cache.refresh("/obj/sim")["states"]
+        self.assertEqual(states["rock"]["created"], ["rock"])
+        self.assertEqual(states["grav"]["created"], [])
+        self.assertEqual(states["grav"]["frame"], 7)
+        self.assertEqual(states["grav"]["objects"], [{"name": "rock", "points": 8, "prims": 6}])
+        self.assertEqual(states["grav"]["data"],
+                         [{"data": "Forces/Gravity_grav", "type": "SIM_ForceGravity", "objects": ["rock"]}])
+        self.assertIn("Solver", [d["data"] for d in states["solver"]["data"]])
+        self.assertIn("Geometry", [d["data"] for d in states["rock"]["data"]])
+        json.dumps(states)
+
+    def test_cache_follows_the_simulation(self):
+        self.play(1, 2)
+        first = self.cache.refresh("/obj/sim")
+        self.assertIs(self.cache.refresh("/obj/sim"), first)
+        self.play(3, 4)
+        self.assertEqual(self.cache.refresh("/obj/sim")["states"]["grav"]["frame"], 4)
+        self.dop.parm("resimulate").pressButton()
+        self.assertTrue(self.cache.is_stale("/obj/sim"))
+
+
 if __name__ == "__main__":
     unittest.main()

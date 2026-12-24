@@ -10,7 +10,9 @@ the prims added, removed and modified against its inputs
 (``"kind": "lop"``). For each TOP node it records its work items, their
 states, attributes, inputs and output files, and the attributes added or
 removed against its input nodes (``"kind": "top"``). TOP nodes are only read:
-Tebiki never cooks or generates work items.
+Tebiki never cooks or generates work items. For each DOP node it records the
+objects it creates and processes, and the data it attached to them
+(``"kind": "dop"``), as last simulated: Tebiki never advances a simulation.
 
 Cook cost rules (plan section 4.3):
 
@@ -23,6 +25,7 @@ Cook cost rules (plan section 4.3):
   version, ``refresh()`` returns the cache.
 """
 
+import contextlib
 import threading
 
 import hou
@@ -318,12 +321,110 @@ def _top_state(node, raw):
     }
 
 
+@contextlib.contextmanager
+def _simulation_paused():
+    """Turn simulation off while DOP data is read. With it on, listing the objects of a
+    simulation first simulates up to the current frame; with it off, the read returns
+    what is simulated already."""
+    enabled = hou.simulationEnabled()
+    if enabled:
+        hou.setSimulationEnabled(False)
+    try:
+        yield
+    finally:
+        if enabled:
+            hou.setSimulationEnabled(True)
+
+
+def _dop_simulation(network):
+    """The simulation that the DOP nodes in ``network`` belong to, or None. Never simulates."""
+    node = next((n for n in network.children() if isinstance(n, hou.DopNode)), None)
+    return node.simulation() if node is not None else None
+
+
+MAX_OBJECTS = 50   # ponytail: objects whose data is read per simulation; sample if lessons need more
+
+
+def _dop_geometry(obj):
+    """{"points", "prims"} of a DOP object's Geometry data, or {}."""
+    geo = obj.geometry("Geometry") if obj.findSubData("Geometry") is not None else None
+    if geo is None:
+        return {}
+    return {"points": geo.intrinsicValue("pointcount"), "prims": geo.intrinsicValue("primitivecount")}
+
+
+def _dop_data(objects, network):
+    """{node name: {data path: {"data", "type", "objects"}}}: the data each node of ``network``
+    attached to ``objects``. Each piece of data records its creator node, which can be
+    inside an asset. Containers, and data under other data of the same node, are left out."""
+    prefix = network.path().rstrip("/") + "/"
+    found = {}
+
+    def walk(data, path, parent, obj_name):
+        for name, child in data.subData().items():
+            if name.startswith("__"):  # temporary fields of a solver
+                continue
+            record = child.record("Basic")
+            creator = (record.field("creator") if record is not None else None) or ""
+            owner = creator[len(prefix):].split("/")[0] if creator.startswith(prefix) else None
+            kind, child_path = child.dataType(), path + name
+            container = kind.startswith("SIM_Container")
+            if owner and owner != parent and not container:
+                entry = found.setdefault(owner, {}).setdefault(
+                    child_path, {"data": child_path, "type": kind, "objects": []})
+                entry["objects"].append(obj_name)
+            walk(child, child_path + "/", parent if container else owner or parent, obj_name)
+
+    for obj in objects:
+        walk(obj, "", None, obj.name())
+    return found
+
+
+def _dop_states(network):
+    """{node name: state} of the DOP nodes in ``network``, as last simulated. Never simulates."""
+    nodes = [n for n in network.children() if isinstance(n, hou.DopNode)]
+    if not nodes:
+        return {}
+    states = {}
+    with _simulation_paused():
+        sim = _dop_simulation(network)
+        objects = sim.objects()
+        simulated = bool(objects)
+        frame = None
+        if simulated:
+            # Simulation time is not scene time: the DOP network has a start frame, offset and scale.
+            time = hou.hscriptExpression('dopsttot("%s", %r)' % (nodes[0].dopNetNode().path(), sim.time()))
+            frame = round(hou.timeToFrame(time), 2)
+        geometry = {o.objid(): _dop_geometry(o) for o in objects[:MAX_OBJECTS]}
+        data = _dop_data(objects[:MAX_OBJECTS], network)
+        for node in nodes:
+            if node.errors():
+                states[node.name()] = {"error": "; ".join(node.errors())}
+                continue
+            processed = node.processedObjects()
+            n = len(processed)
+            states[node.name()] = {
+                "kind": "dop",
+                "summary": "%d object%s" % (n, "" if n == 1 else "s") if simulated else "not simulated",
+                "simulated": simulated,
+                "frame": frame,
+                "count": n,
+                "created": [o.name() for o in node.createdObjects()][:MAX_LISTED],
+                "objects": [dict(name=o.name(), **geometry.get(o.objid(), {})) for o in processed[:MAX_LISTED]],
+                "data": sorted(data.get(node.name(), {}).values(), key=lambda d: d["data"])[:MAX_LISTED],
+            }
+    return states
+
+
 def network_version(network):
     """A hashable key that changes when a cook result in ``network`` can change.
 
     Reading it never cooks.
     """
     key = [hou.frame()]
+    sim = _dop_simulation(network)
+    if sim is not None:  # reading these two does not simulate; reading the objects would
+        key.append((sim.time(), sim.memoryUsage()))
     for node in network.children():
         inputs = tuple((c.inputIndex(), c.inputNode().sessionId() if c.inputNode() else -1,
                         c.outputIndex()) for c in node.inputConnections())
@@ -337,7 +438,8 @@ def network_version(network):
 
 
 def compute_states(network):
-    """Cook every SOP and COP in ``network`` and return {node name: state}. Cooks."""
+    """Return {node name: state}. Cooks every SOP, COP and LOP in ``network``; TOP and DOP
+    nodes are only read."""
     raw = {}
     for node in network.children():
         if isinstance(node, hou.SopNode):
@@ -351,7 +453,7 @@ def compute_states(network):
             if state is not None:
                 raw[node.name()] = state
 
-    states = {}
+    states = _dop_states(network)
     for node in network.children():
         name = node.name()
         state = raw.get(name)

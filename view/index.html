@@ -250,6 +250,9 @@ svg text { fill: var(--ink); font-size: 11px; pointer-events: none; }
     return false;
   }
 
+  // Data deep inside a solver (what a POP node adds) has a long generated name: say what it is instead.
+  function dopLabel(path) { return path.startsWith("Solver/") && path.split("/").length > 2 ? "part of Solver" : path; }
+
   function attrDelta(n) {
     const st = n.attributes;
     if (!st || st.error) return null;
@@ -257,6 +260,8 @@ svg text { fill: var(--ink); font-size: 11px; pointer-events: none; }
     if (st.kind === "cop") return {add: [], rem: [], moved: [], dropped: [], changes: st.changes, st};
     // A LOP node: prims added, removed and modified, shown by their last name.
     const leaf = p => (p.path || p).split("/").pop();
+    // A DOP node: objects it creates, and the data it attached to objects.
+    if (st.kind === "dop") return {add: st.created, rem: [], moved: [], dropped: [], changes: [...new Set(st.data.map(d => dopLabel(d.data).split("/").pop()))], st};
     if (st.kind === "top") return {add: st.added, rem: st.removed, moved: [], dropped: [], st};
     if (st.kind === "lop") return {add: st.added.map(leaf), rem: st.removed.map(leaf), moved: [], dropped: [],
                                    changes: st.modified.map(leaf), st};
@@ -623,6 +628,14 @@ svg text { fill: var(--ink); font-size: 11px; pointer-events: none; }
         });
         h += `</ul>`;
       }
+    } else if (st.kind === "dop") {
+      h += `<p>${esc(st.summary)}${st.simulated ? ` · simulated to frame ${st.frame}` : ""}</p>`;
+      h += `<p class="muted">Tebiki never runs a simulation. ${st.simulated ? "To see another frame, play" : "Play"} the timeline in Houdini, then open the view again.</p>`;
+      h += list("Creates objects", st.created, "add") +
+        list("Attaches data", st.data.map(d => `${dopLabel(d.data)} (${d.type}) on ${d.objects.slice(0, 5).join(", ")}` +
+          (d.objects.length > 5 ? ` and ${d.objects.length - 5} more` : "")), "mov") +
+        list(`Objects that pass through${st.objects.length < st.count ? ` (first ${st.objects.length})` : ""}`,
+          st.objects.map(o => o.name + (o.points !== undefined ? `: ${o.points} points, ${o.prims} prims` : "")), "muted");
     } else if (st.kind === "lop") {
       const prim = p => `${p.path} (${p.type || "no type"})`;
       const delta = st.delta ? ` (${st.delta.prims >= 0 ? "+" : ""}${st.delta.prims})` : "";
