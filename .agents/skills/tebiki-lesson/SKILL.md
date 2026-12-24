@@ -59,15 +59,27 @@ First list what the scene really has: in `hython` (or a connected Houdini MCP), 
 
 Every fact you take from the doc must be checked against the live network: docs go stale. `check --scene` catches node names, parms and experiment `from` values; check the rest yourself, including every number you quote. When the doc and the scene disagree, the scene is right for the lesson; tell the teacher the doc is out of date.
 
+## Code-heavy networks
+
+One wrangle or kernel can hold most of the network. Teach it in parts, not as one node. `lessons/sop_rbf_cage_deformer_vex` (VEX) and `lessons/cop_game_of_life_opencl` (OpenCL) are examples.
+
+- **Read the code as the view numbers it.** Take it from the `code` entry of the node in `tebiki.export.export_network(path)`. It is the text as written, so a backtick expression that pastes in shared code counts as one line. `lines` always uses the first entry: on a node with several code parms, you cannot point at the others.
+- **Split by block**: setup, main loop, output. One step per block, each with the node first in `nodes` and `"lines": [first, last]` (1-based). Rule of thumb: one step per 10 to 20 lines that do one thing. A short snippet needs only one step; one dense line can be a step of its own. Skip boilerplate. The "one step per 10 nodes" rule does not apply here.
+- **Say what the block is for**, then explain only the lines that are hard to read. Quote short expressions in backticks; the view already shows the code.
+- **Ask questions the code can answer**, with the answer in `notes`. Locate: "Which line makes `speed` negative for some points?" Predict: "What does point 0 get for `Cd` if `amount` is 0?" Work the answer out from the code, and test it in the scene when you can.
+- **Point at the values, do not copy them.** The node panel lists the attributes a SOP adds or removes, the value range of each number attribute, and the range per channel of each COP layer. Write "click the node and read the range of `coeff`". Array attributes have no values there.
+- **OpenCL: bindings first.** Before the kernel body, one step explains what goes in and out: the `#bind` lines, or the node's binding parms when the code has none. Say which layer or attribute each name is, and whether the kernel reads it, writes it or both.
+- **Check the ranges by eye.** `check --scene` warns only when the node has no code or the range runs past its end. After any change to the code, read each range again.
+
 ## Style
 
 - Simple English: short sentences, one idea per step.
 - `body`: at most 3 short paragraphs, or 1 paragraph and a list with one line per node. Node and attribute names in `` `code` ``.
-- Each step highlights 1 to 5 nodes. Roughly one step per 10 nodes.
+- Each step highlights 1 to 5 nodes. Roughly one step per 10 nodes (code nodes: see above).
 - `question` asks for a **prediction or an explanation**, never for recall. Good: "Why does `uv` need to be computed before the deformation, not after?", "What changes if `orient` is deleted before Copy to Points?". The answer goes in `notes`.
 - Copy few exact numbers (ranges, angles, counts) from the network: no check sees them go stale. When a number matters, ask the learner to read it in the view or the parm.
 - An experiment changes one parm from its value in the scene (`from`) to `to`. `predict` names what to watch ("Do the dots keep their places?"). The parm must not have an expression or keyframes. When `node` is a control null in another group, set `"watch"` to the output node whose result the learner should observe. On a TOP network, remind the learner to cook after changing the parm.
 - Link the Houdini help page (`"help": "/nodes/<context>/<type>"`, such as `/nodes/sop/blast`, `/nodes/cop/noise`, `/nodes/lop/copytopoints`, or `/nodes/top/wedge`) of each node type the first time it appears.
 - Do not count steps or experiments in `intro` ("At three steps you..."): the count goes stale when a step changes.
-- Code nodes (VEX wrangles, OpenCL, Python): explain the code that is in the network, using `"lines": [first, last]` (1-based, on the step's first node) to highlight the relevant lines in the view and quoting short expressions in backticks. Do not rewrite or add code nodes to the network.
+- Code nodes (VEX wrangles, OpenCL, Python): see "Code-heavy networks". Explain the code that is in the network; do not rewrite it or add code nodes.
 - Add network boxes or sticky notes to the network only after the teacher agrees.
