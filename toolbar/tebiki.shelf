@@ -7,7 +7,7 @@
     <memberTool name="tebiki_reset_progress"/>
   </toolshelf>
 
-  <tool name="tebiki_start_lesson" label="Start Lesson" icon="MISC_tutorials">
+  <tool name="tebiki_start_lesson" label="Start Lesson" icon="$TEBIKI/toolbar/icons/tebiki_lesson.svg">
     <helpText><![CDATA[Pick a Tebiki lesson from a list. Tebiki builds or opens its scene and shows the lesson view.]]></helpText>
     <script scriptType="python"><![CDATA[
 import importlib
@@ -23,7 +23,7 @@ tebiki.host.choose_lesson()
 ]]></script>
   </tool>
 
-  <tool name="tebiki_open_view" label="Tebiki View" icon="PANETYPES_help_browser">
+  <tool name="tebiki_open_view" label="Tebiki View" icon="$TEBIKI/toolbar/icons/tebiki_view.svg">
     <helpText><![CDATA[Open the Tebiki teaching view of the current network in a Help Browser pane.]]></helpText>
     <script scriptType="python"><![CDATA[
 import importlib
