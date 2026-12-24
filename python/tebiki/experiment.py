@@ -18,7 +18,8 @@ Houdini keeps the old result at the frames already simulated. "Before" and
 "after" are both recorded at the experiment's "frame", each when the learner
 stops there; "after" only once a SimTracker has seen the restart. Without a
 "frame", "before" is the frame the learner is at on start. Tebiki never
-simulates or resets itself.
+simulates or resets itself. A solver SOP (Vellum, Pyro, RBD...) works the same
+way: it has a DOP network inside.
 
 Parms with an expression or keyframes are refused in v0: setting a value would
 destroy the expression, and restore would need more than one value.
@@ -31,6 +32,7 @@ import hou
 from tebiki import core
 
 THROTTLE_MS = 300
+RESET_PARMS = ("resimulate", "resetsim")   # Reset Simulation; the RBD Bullet Solver SOP has the second
 
 
 class ExperimentError(RuntimeError):
@@ -55,20 +57,22 @@ class SimTracker(object):
 
     @classmethod
     def of(cls, node):
-        """The tracker of the DOP network that DOP node ``node`` is in."""
-        path = node.dopNetNode().path()
-        tracker = cls._all.get(path)
+        """The tracker of the DOP network that DOP node ``node`` is in, or that is inside the
+        solver SOP ``node``."""
+        dopnet = node.dopNetNode() if isinstance(node, hou.DopNode) else _inner_dopnet(node)
+        tracker = cls._all.get(dopnet.path())
         if tracker is None or not tracker._alive():
-            tracker = cls._all[path] = cls(node.dopNetNode())
+            tracker = cls._all[dopnet.path()] = cls(dopnet, dopnet if isinstance(node, hou.DopNode) else node)
         return tracker
 
-    def __init__(self, dopnet):
+    def __init__(self, dopnet, owner):
         self.dopnet = dopnet
+        self.owner = owner          # the node with the Reset Simulation button
         self.restarted = True       # nothing edited yet: the simulation is good as it is
         self._edit_id = -1
         self.listener = None        # called on each sample, while an experiment runs
         self._polling = False
-        dopnet.addEventCallback((hou.nodeEventType.ParmTupleChanged,), self._on_parm)
+        owner.addEventCallback((hou.nodeEventType.ParmTupleChanged,), self._on_parm)
         if hou.isUIAvailable():
             hou.playbar.addEventCallback(self._on_playbar)
 
@@ -107,7 +111,7 @@ class SimTracker(object):
         self.sample()   # a playback can pass the start frame between two polls
 
     def _on_parm(self, parm_tuple=None, **kwargs):
-        if parm_tuple is not None and parm_tuple.name() == "resimulate":  # Reset Simulation
+        if parm_tuple is not None and parm_tuple.name() in RESET_PARMS:
             self.restarted = True
 
     def follow(self, listener):
@@ -123,6 +127,26 @@ class SimTracker(object):
         if self.listener and self._alive():
             self.sample()
             self.follow(self.listener)
+
+
+def _inner_dopnet(node):
+    """The DOP network inside a solver SOP, or None for any other SOP."""
+    if not any(node.parm(p) for p in RESET_PARMS):
+        return None
+    nets = [n for n in node.allSubChildren()
+            if not isinstance(n, hou.DopNode) and n.childTypeCategory() == hou.dopNodeTypeCategory()]
+    return min(nets, key=lambda n: n.path().count("/"), default=None)   # helpers are deeper
+
+
+def solver_of(watch, node):
+    """The solver SOP whose simulation decides what ``watch`` shows after a parm edit on ``node``,
+    or None. ``node`` below the solver changes only what is done with the finished simulation."""
+    if not isinstance(watch, hou.SopNode):
+        return None
+    # ponytail: the solver nearest to the watch node; with two in a row, a replay restarts both.
+    solvers = [n for n in (watch,) + watch.inputAncestors() if _inner_dopnet(n)]
+    nearest = max(solvers, key=lambda n: len(n.inputAncestors()), default=None)
+    return None if nearest in node.inputAncestors() else nearest
 
 
 class Experiment(object):
@@ -142,7 +166,8 @@ class Experiment(object):
         self._refresh_pending = False
         self._node = None
         self._sim = None               # SimTracker, on a DOP network
-        self._frame = None             # DOP: the frame to compare at
+        self._frame = None             # simulation: the frame to compare at
+        self._reset = None             # simulation: name of the node with Reset Simulation
         # The node to display and count: "watch", or the experiment node. A control
         # null drives the parm; the result shows on the output node.
         self.watch = spec.get("watch") or spec["node"]
@@ -165,16 +190,18 @@ class Experiment(object):
         watch = network.node(self.watch)
         if watch is None:
             raise ExperimentError("watch node %r not found in %s" % (self.watch, network.path()))
-        if isinstance(watch, hou.DopNode):
-            self._start_sim(watch, parm)
+        is_dop = isinstance(watch, hou.DopNode)
+        solver = watch if is_dop else solver_of(watch, node)
+        if solver:
+            self._start_sim(solver, parm)
         flags = {}
-        for child in () if self._sim else network.children():  # DOP: the flags choose what is simulated
+        for child in () if is_dop else network.children():  # DOP: the flags choose what is simulated
             if hasattr(child, "isDisplayFlagSet"):
                 # COP nodes have a display flag but no render flag.
                 render = getattr(child, "isRenderFlagSet", None)
                 flags[child.name()] = (child.isDisplayFlagSet(), bool(render and render()))
         self._saved = {"value": _value(parm), "flags": flags}
-        if hasattr(watch, "setDisplayFlag") and not self._sim:
+        if hasattr(watch, "setDisplayFlag") and not is_dop:
             watch.setDisplayFlag(True)  # plan 4.3: show the experiment's result
         if not _same(self._saved["value"], self.spec["from"]):
             parm.set(self.spec["from"])
@@ -198,10 +225,12 @@ class Experiment(object):
             context = watch.getPDGGraphContext()
             self._pdg = (context, context.addEventHandler(self._on_pdg_cook, pdg.EventType.CookComplete))
 
-    def _start_sim(self, watch, parm):
-        """DOP: follow the simulation. Without a "frame" to wait for, the state that is simulated
+    def _start_sim(self, solver, parm):
+        """Follow the simulation of a DOP node or a solver SOP. Without a "frame" to wait for, the state that is simulated
         now must serve as "before": check it."""
-        sim, tracker = watch.simulation(), SimTracker.of(watch)
+        tracker = SimTracker.of(solver)
+        self._reset = tracker.owner.name()
+        sim = tracker.dopnet.simulation()
         if "frame" in self.spec:
             tracker.sample()
             self._sim, self._frame = tracker, self.spec["frame"]
@@ -209,14 +238,14 @@ class Experiment(object):
             return
         if not _same(_value(parm), self.spec["from"]):
             raise ExperimentError("set %s to %s, click Reset Simulation on %s, play some frames, then start again"
-                                  % (parm.path(), self.spec["from"], tracker.dopnet.path()))
+                                  % (parm.path(), self.spec["from"], tracker.owner.path()))
         tracker.sample()
         if core.dop_solve_id(sim) < 0 or tracker.at_start():
             raise ExperimentError("play the timeline some frames past the start, stop, then start the experiment")
         if not tracker.up_to_date():
             raise ExperimentError("the simulation is out of date: click Reset Simulation on %s, play some frames, "
-                                  "then start again" % tracker.dopnet.path())
-        self._sim, self._frame = tracker, core.dop_frame(watch, sim)
+                                  "then start again" % tracker.owner.path())
+        self._sim, self._frame = tracker, core.dop_frame(tracker.dopnet, sim)
         tracker.follow(self._on_sim)
 
     def _on_sim(self):
@@ -241,7 +270,9 @@ class Experiment(object):
             return False
         dopnet = self._sim.dopnet
         node = hou.node(self.network_path).node(self.watch)
-        return (node is not None and core.dop_frame(node, dopnet.simulation()) == self._frame
+        # The refresh cooks a SOP at the scene's frame, so that must be the frame too.
+        return (node is not None and (isinstance(node, hou.DopNode) or hou.frame() == self._frame)
+                and core.dop_frame(dopnet, dopnet.simulation()) == self._frame
                 and self._sim.up_to_date())
 
     def restore(self):
@@ -332,6 +363,7 @@ class Experiment(object):
                 "observed": observed,
                 "reached": reached,
                 "frame": self._frame,
+                "reset": self._reset,
                 "before": _counts(self._before),
                 "after": _counts(self._after),
             }
@@ -365,7 +397,8 @@ def _counts(state):
                 "added": [p["path"] for p in state["added"]], "removed": state["removed"],
                 "modified": [p["path"] for p in state["modified"]]}
     return {"points": state["points"], "prims": state["prims"], "vertices": state["vertices"],
-            "added": state["added"], "removed": state["removed"], "values": state.get("values")}
+            "added": state["added"], "removed": state["removed"], "values": state.get("values"),
+            "bounds": state.get("bounds")}
 
 
 def _has_expression(parm):

@@ -128,6 +128,14 @@ def _diff(mine, inputs):
     return added, removed
 
 
+def _bounds(geo):
+    """{"center", "size"} of the bounding box, or {} for empty geometry."""
+    if not geo.intrinsicValue("pointcount"):
+        return {}
+    box = geo.boundingBox()
+    return {"center": [_num(round(v, 6)) for v in box.center()], "size": [_num(round(v, 6)) for v in box.sizevec()]}
+
+
 def _raw_state(node):
     """Cook ``node`` and read its geometry. Return a dict of sets, or an error."""
     try:
@@ -143,6 +151,7 @@ def _raw_state(node):
         "attributes": _attribs(geo),
         "groups": _groups(geo),
         "values": _values(geo),
+        "bounds": _bounds(geo),
     }
 
 
@@ -357,10 +366,10 @@ def _dop_geometry(obj):
     return result
 
 
-def dop_frame(node, sim):
-    """The scene frame ``sim`` is at. Simulation time is not scene time: the DOP network has a
+def dop_frame(dopnet, sim):
+    """The scene frame ``sim``, the simulation of ``dopnet``, is at. Simulation time is not scene time: the DOP network has a
     start frame, an offset and a scale. Never simulates."""
-    time = hou.hscriptExpression('dopsttot("%s", %r)' % (node.dopNetNode().path(), sim.time()))
+    time = hou.hscriptExpression('dopsttot("%s", %r)' % (dopnet.path(), sim.time()))
     return round(hou.timeToFrame(time), 2)
 
 
@@ -409,7 +418,7 @@ def _dop_states(network):
         sim = _dop_simulation(network)
         objects = sim.objects()
         simulated = bool(objects)
-        frame = dop_frame(nodes[0], sim) if simulated else None
+        frame = dop_frame(nodes[0].dopNetNode(), sim) if simulated else None
         geometry = {o.objid(): _dop_geometry(o) for o in objects[:MAX_OBJECTS]}
         data = _dop_data(objects[:MAX_OBJECTS], network)
         for node in nodes:
@@ -502,6 +511,7 @@ def compute_states(network):
             "attributes": {cls: sorted(v) for cls, v in state["attributes"].items()},
             "groups": {cls: sorted(v) for cls, v in state["groups"].items()},
             "values": state["values"],
+            "bounds": state["bounds"],
             "added": {"attributes": a_added, "groups": g_added},
             "removed": {"attributes": a_removed, "groups": g_removed},
         }

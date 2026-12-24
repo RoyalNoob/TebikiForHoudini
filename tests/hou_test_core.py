@@ -411,6 +411,95 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(r.read(), b"other")
 
 
+class SolverSopTests(unittest.TestCase):
+    """A simulation inside a solver SOP: "after" counts only once the solver has replayed."""
+
+    @classmethod
+    def setUpClass(cls):
+        hou.hipFile.clear(suppress_save_prompt=True)
+        geo = cls.geo = hou.node("/obj").createNode("geo", "cloth")
+        grid = geo.createNode("grid")
+        grid.parmTuple("rows").set((4,)), grid.parmTuple("cols").set((4,))
+        cls.cloth = geo.createNode("vellumconstraints", "cloth1")
+        cls.cloth.parm("constrainttype").set("cloth")
+        cls.cloth.setInput(0, grid)
+        cls.solver = geo.createNode("vellumsolver", "solver1")
+        cls.solver.setInput(0, cls.cloth, 0)
+        cls.solver.setInput(1, cls.cloth, 1)
+        cls.lift = geo.createNode("xform", "lift")
+        cls.lift.setInput(0, cls.solver)
+
+    def step(self, *frames):
+        from tebiki import experiment
+        for f in frames:
+            hou.setFrame(f)
+            self.lift.cook()
+            experiment.SimTracker.of(self.solver).sample()
+
+    def start(self, node, parm, start, to, **spec):
+        from tebiki import experiment
+        spec = dict({"kind": "parm", "node": node.name(), "parm": parm, "from": start, "to": to, "watch": "lift"}, **spec)
+        exp = experiment.Experiment(self.geo.path(), spec, cache=C.AttributeStateCache())
+        exp.start()
+        self.addCleanup(exp.restore)
+        return exp
+
+    def height(self, exp, when):
+        state = exp.state()[when]
+        return state and state["bounds"]["center"][1]
+
+    def test_after_waits_for_a_replay(self):
+        self.step(1)
+        exp = self.start(self.solver, "gravityy", -9.80665, 0, frame=6)
+        self.assertEqual((exp.state()["before"], exp.state()["reset"]), (None, "solver1"))
+        self.step(*range(1, 6))
+        self.assertIsNone(exp.state()["before"], "not at the frame yet")
+        self.step(6)
+        fell = self.height(exp, "before")
+        self.assertLess(fell, -0.01)
+        self.solver.parm("gravityy").set(0)
+        self.step(6)
+        self.assertIsNone(exp.state()["after"], "a mix of the old and the new result")
+        self.step(*range(1, 7))
+        self.assertAlmostEqual(self.height(exp, "after"), 0, 5)
+        exp.restore()
+        # After Restore the solver still has the edited result.
+        exp = self.start(self.solver, "gravityy", -9.80665, 0, frame=6)
+        self.assertIsNone(exp.state()["before"])
+        self.step(*range(1, 7))
+        self.assertAlmostEqual(self.height(exp, "before"), fell, 5)
+
+    def test_reset_simulation_and_upstream_parm(self):
+        self.step(*range(1, 7))
+        self.solver.parm("resimulate").pressButton()
+        exp = self.start(self.cloth, "bendstiffness", self.cloth.parm("bendstiffness").eval(), 5, frame=6)
+        self.step(6)
+        self.assertIsNotNone(exp.state()["before"])
+        self.cloth.parm("bendstiffness").set(5)
+        self.step(6)
+        self.assertIsNone(exp.state()["after"])
+        self.solver.parm("resimulate").pressButton()      # the viewport simulates to the current frame
+        self.step(6)
+        self.assertIsNotNone(exp.state()["after"])
+
+    def test_parm_below_the_solver_shows_at_once(self):
+        self.step(1, 2)
+        exp = self.start(self.lift, "ty", 0, 3)
+        self.assertIsNone(exp.state()["frame"])
+        self.lift.parm("ty").set(3)
+        self.assertAlmostEqual(self.height(exp, "after") - self.height(exp, "before"), 3, 2)
+
+    def test_solver_is_found(self):
+        from tebiki import experiment
+        self.assertEqual(experiment.solver_of(self.lift, self.cloth), self.solver)
+        self.assertIsNone(experiment.solver_of(self.cloth, self.cloth))
+        for kind in ("rbdbulletsolver", "pyrosolver", "flipsolver", "mpmsolver", "solver"):
+            node = self.geo.createNode(kind)
+            self.assertEqual(experiment.solver_of(node, node), node)
+            self.assertEqual(experiment.SimTracker.of(node).owner, node)
+            node.destroy()
+
+
 class DopTests(unittest.TestCase):
     def setUp(self):
         hou.hipFile.clear(suppress_save_prompt=True)

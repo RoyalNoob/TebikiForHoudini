@@ -1008,22 +1008,22 @@ svg text { fill: var(--ink); font-size: 11px; pointer-events: none; }
     const diff = (k) => (a[k] - b[k] >= 0 ? "+" : "") + (a[k] - b[k]);
     let h = `<p>Status: <b>${esc(st.status)}</b> · ${esc(st.parm)} = ${esc(st.observed)}</p>`;
     // A simulation (st.frame): "before" is recorded when the learner's simulation gets to the frame.
-    const needBefore = st.status === "running" && st.frame !== null && st.frame !== undefined && !st.before;
-    const play = `click <b>Reset Simulation</b> on the DOP network (or go to its start frame), then play to frame <b>${esc(st.frame)}</b> and stop there. If you pass it, go back to it.`;
+    const sim = st.frame !== null && st.frame !== undefined;
+    const needBefore = st.status === "running" && sim && !st.before;
+    const play = `click <b>Reset Simulation</b> on <code>${esc(st.reset)}</code> (or go to its start frame), then play to frame <b>${esc(st.frame)}</b> and stop there. If you pass it, go back to it.`;
     if (needBefore) {
       h += String(st.observed) !== String(st.from) ? `<p>First set ${esc(st.parm)} back to <b>${esc(st.from)}</b>.</p>`
         : `<p><b>1.</b> Do not change ${esc(st.parm)} yet. Tebiki records the result with ${esc(st.from)} first: ${play}</p>`;
     } else if (st.status === "running" && !st.reached) {
       const moved = String(st.observed) !== String(st.from);
       h += moved ? `<p>You set ${esc(st.parm)} to ${esc(st.observed)}. Set it to <b>${esc(st.to)}</b> (type the value) to compare.</p>`
-                 : `<p>${b.kind === "dop" ? `<b>2.</b> Frame ${esc(st.frame)} is recorded. ` : ""}Now change ${esc(st.parm)} to <b>${esc(st.to)}</b> in Houdini.</p>`;
+                 : `<p>${sim ? `<b>2.</b> Frame ${esc(st.frame)} is recorded. ` : ""}Now change ${esc(st.parm)} to <b>${esc(st.to)}</b> in Houdini.</p>`;
     }
     if (!needBefore && (st.reached || st.status === "restored")) {
-      if (b.kind === "dop") {
-        if (a.kind === "dop") h += dopCompare(b, a, st);
-        else if (st.status === "running")
-          h += `<p><b>3.</b> Houdini still shows the old result: ${play}</p>`;
-      } else if (b.kind === "top" && a.kind === "top") {
+      if (sim && !st.after) {
+        if (st.status === "running") h += `<p><b>3.</b> Houdini still shows the old result: ${play}</p>`;
+      } else if (b.kind === "dop" && a.kind === "dop") h += dopCompare(b, a, st);
+      else if (b.kind === "top" && a.kind === "top") {
         h += `<p>Observed at ${esc(st.watch || st.node)}: ${esc(b.summary)} → ${esc(a.summary)}.</p>`;
         if (st.status === "running") h += `<p>Cook the network in Houdini to see the result: Tebiki never cooks it, and updates when a cook ends.</p>`;
         if (b.added.join() !== a.added.join())
@@ -1036,9 +1036,13 @@ svg text { fill: var(--ink); font-size: 11px; pointer-events: none; }
       } else if (b.kind === "cop" && a.kind === "cop")
         h += `<p>Observed at ${esc(st.watch || st.node)}: ${esc(b.summary)} → ${esc(a.summary)}${a.changes.length ? " (" + a.changes.map(esc).join(", ") + ")" : ""}.</p>`;
       else if (b.points !== undefined && a.points !== undefined)
-        h += `<p>Observed at ${esc(st.watch || st.node)}: points ${b.points} → ${a.points} (${diff("points")}), prims ${b.prims} → ${a.prims} (${diff("prims")}).</p>`;
+        h += `<p>Observed at ${esc(st.watch || st.node)}${sim ? `, frame ${esc(st.frame)}` : ""}: points ${b.points} → ${a.points} (${diff("points")}), prims ${b.prims} → ${a.prims} (${diff("prims")}).</p>`;
       if (b.stats && a.stats && statsText(b.stats) !== statsText(a.stats))
         h += `<p>Values: ${esc(statsText(b.stats))} → <b>${esc(statsText(a.stats))}</b></p>`;
+      for (const k of ["center", "size"]) {  // of the bounding box of a SOP
+        const was = ((b.bounds || {})[k] || []).join(", "), now = ((a.bounds || {})[k] || []).join(", ");
+        if (was && now && was !== now) h += `<p>Bounding box ${k}: (${esc(was)}) → <b>(${esc(now)})</b></p>`;
+      }
       // SOP attributes whose values changed (at most 6).
       const changed = [];
       for (const cls in (a.values || {})) for (const name in a.values[cls]) {
@@ -1050,7 +1054,7 @@ svg text { fill: var(--ink); font-size: 11px; pointer-events: none; }
       if (pred) h += `<p>You predicted: <i>${esc(pred)}</i>. Does it match?</p>`;
     }
     if (st.status === "running") h += `<p>When you are done, click <b>Restore</b> to put the original value back.</p>`;
-    if (st.status === "restored") h += `<p>The original values are back.${b.kind === "dop" ? " Reset the simulation to see their result." : ""}</p>`;
+    if (st.status === "restored") h += `<p>The original values are back.${sim ? " Reset the simulation to see their result." : ""}</p>`;
     box.innerHTML = h;
   }
 

@@ -105,7 +105,8 @@ def check_scene(path, les):
             errors.append("%s: parm not found" % where)
         elif parm.keyframes() or experiment._has_expression(parm):
             errors.append("%s: the parm has an expression or keyframes; the experiment cannot restore it" % where)
-        elif isinstance(node, hou.DopNode) and "frame" not in exp:
+        elif "frame" not in exp and (isinstance(node, hou.DopNode) or experiment.solver_of(
+                network.node(exp.get("watch") or exp["node"]), node)):
             warnings.append("%s: no 'frame': the learner must play the simulation before Start works" % where)
         elif not experiment._same(experiment._value(parm), exp["from"]):
             warnings.append("%s: 'from' is %r, the scene has %r (the experiment sets 'from' first)"
