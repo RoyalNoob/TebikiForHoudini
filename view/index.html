@@ -635,7 +635,10 @@ svg text { fill: var(--ink); font-size: 11px; pointer-events: none; }
         list("Attaches data", st.data.map(d => `${dopLabel(d.data)} (${d.type}) on ${d.objects.slice(0, 5).join(", ")}` +
           (d.objects.length > 5 ? ` and ${d.objects.length - 5} more` : "")), "mov") +
         list(`Objects that pass through${st.objects.length < st.count ? ` (first ${st.objects.length})` : ""}`,
-          st.objects.map(o => o.name + (o.points !== undefined ? `: ${o.points} points, ${o.prims} prims` + (o.center ? `, center (${o.center.join(", ")})` : "") : "")), "muted");
+          st.objects.map(o => o.name + (o.points !== undefined ? `: ${o.points} points, ${o.prims} prims` : "") + (o.center ? `, center (${o.center.join(", ")})` : "") + (o.size ? `, size (${o.size.join(", ")})` : "")), "muted");
+      for (const o of st.objects) if (o.fields)
+        h += list(`Fields of ${o.name} that are not 0`, Object.entries(o.fields).map(([n, f]) =>
+          `${n}: ${f.stats ? statsText(f.stats) : "too large to read"} · ${f.res.join("×")} voxels`), "muted");
     } else if (st.kind === "lop") {
       const prim = p => `${p.path} (${p.type || "no type"})`;
       const delta = st.delta ? ` (${st.delta.prims >= 0 ? "+" : ""}${st.delta.prims})` : "";
@@ -990,13 +993,20 @@ svg text { fill: var(--ink); font-size: 11px; pointer-events: none; }
     const rows = [];
     for (const name of new Set([...Object.keys(was), ...Object.keys(now)])) {
       if (!was[name] || !now[name]) { rows.push(`<li><code>${esc(name)}</code> ${now[name] ? "is new" : "is gone"}</li>`); continue; }
-      for (const k of ["points", "prims", "center"]) if (text(was[name][k]) !== text(now[name][k]))
+      for (const k of ["points", "prims", "center", "size"]) if (text(was[name][k]) !== text(now[name][k]))
         rows.push(`<li><code>${esc(name)}</code> ${k}: ${esc(text(was[name][k]))} → <b>${esc(text(now[name][k]))}</b></li>`);
+      const f = was[name].fields || {}, g = now[name].fields || {};
+      const range = v => v ? `${v.stats ? statsText(v.stats) : "?"}` : "0";
+      for (const n of new Set([...Object.keys(g), ...Object.keys(f)])) {
+        if (range(f[n]) !== range(g[n])) rows.push(`<li><code>${esc(name)}</code> ${esc(n)}: ${esc(range(f[n]))} → <b>${esc(range(g[n]))}</b></li>`);
+        else if (f[n] && g[n] && f[n].res.join() !== g[n].res.join())
+          rows.push(`<li><code>${esc(name)}</code> ${esc(n)}: ${f[n].res.join("×")} → <b>${g[n].res.join("×")}</b> voxels</li>`);
+      }
     }
     if (b.data.join() !== a.data.join())
       rows.push(`<li>Attached data: ${esc(b.data.map(dopLabel).join(", ") || "none")} → <b>${esc(a.data.map(dopLabel).join(", ") || "none")}</b></li>`);
     return h + (rows.length ? `<ul>${rows.slice(0, 8).join("")}</ul>` + (rows.length > 8 ? `<p class="muted">and ${rows.length - 8} more.</p>` : "")
-      : `<p>Object count, points, prims and centers are the same at this frame.</p>`);
+      : `<p>Object count, points, prims, centers, sizes and field values are the same at this frame.</p>`);
   }
 
   function showExperiment(st) {

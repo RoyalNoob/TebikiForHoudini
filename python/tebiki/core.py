@@ -355,14 +355,61 @@ MAX_OBJECTS = 50   # ponytail: objects whose data is read per simulation; sample
 
 
 def _dop_geometry(obj):
-    """{"points", "prims", "center"} of a DOP object's Geometry data, or {}. The center is that
-    of the bounding box, moved by the object's transform."""
+    """{"points", "prims", "center", "size"} of a DOP object's Geometry data, or {}. Center and
+    size are those of the bounding box; the object's transform moves the center."""
     geo = obj.geometry("Geometry") if obj.findSubData("Geometry") is not None else None
     if geo is None:
         return {}
     result = {"points": geo.intrinsicValue("pointcount"), "prims": geo.intrinsicValue("primitivecount")}
     if result["points"]:
-        result["center"] = [_num(round(v, 6)) for v in geo.boundingBox().center() * obj.transform()]
+        box = geo.boundingBox()
+        result["center"] = [_num(round(v, 6)) for v in box.center() * obj.transform()]
+        result["size"] = [_num(round(v, 6)) for v in box.sizevec()]
+    return result
+
+
+MAX_VOXELS = 5000000   # ponytail: per field; larger ones show only their resolution. Sample if lessons need more
+MAIN_FIELDS = ("density", "temperature", "vel")   # listed first
+
+
+def _dop_fields(obj):
+    """{"fields": {name: {"res", "stats"}}, "center"} of a DOP object's fields (smoke, fire, fluid).
+    Fields that are 0 everywhere are left out. The center is that of the smoke: the mean voxel
+    position, weighted by density."""
+    import numpy
+    fields, center = {}, None
+    for name, data in obj.subData().items():
+        geo = obj.fieldGeometry(name) if data.dataType().endswith("Field") else None
+        volumes = [p for p in geo.prims() if isinstance(p, hou.Volume)] if geo is not None else []
+        if not volumes:
+            continue
+        res = volumes[0].resolution()
+        if res[0] * res[1] * res[2] > MAX_VOXELS:
+            fields[name] = {"res": list(res)}
+            continue
+        lo, hi, mean = zip(*[(v.volumeMin(), v.volumeMax(), v.volumeAverage()) for v in volumes])
+        if not any(lo) and not any(hi):
+            continue
+        fields[name] = {"res": list(res), "stats": {"min": [_num(v) for v in lo], "max": [_num(v) for v in hi],
+                                                    "mean": [_num(v) for v in mean]}}
+        if name == "density":
+            voxels = numpy.frombuffer(volumes[0].allVoxelsAsString(), numpy.float32).reshape(res[::-1])
+            voxels = voxels.astype("float64").clip(0)
+            total = voxels.sum()
+            if total:
+                index = [float((voxels.sum(tuple(a for a in range(3) if a != 2 - i)) * numpy.arange(res[i])).sum() / total)
+                         for i in range(3)]
+                # indexToPos takes whole numbers: go from the first voxel along each axis.
+                origin = volumes[0].indexToPos((0, 0, 0))
+                pos = origin
+                for i in range(3):
+                    step = volumes[0].indexToPos(tuple(int(i == j) for j in range(3))) - origin
+                    pos = pos + step * index[i]
+                center = [_num(round(v, 6)) for v in pos]
+    order = sorted(fields, key=lambda n: (MAIN_FIELDS.index(n) if n in MAIN_FIELDS else len(MAIN_FIELDS), n))
+    result = {"fields": {n: fields[n] for n in order}} if fields else {}
+    if center:
+        result["center"] = center
     return result
 
 
@@ -419,7 +466,7 @@ def _dop_states(network):
         objects = sim.objects()
         simulated = bool(objects)
         frame = dop_frame(nodes[0].dopNetNode(), sim) if simulated else None
-        geometry = {o.objid(): _dop_geometry(o) for o in objects[:MAX_OBJECTS]}
+        geometry = {o.objid(): dict(_dop_fields(o), **_dop_geometry(o)) for o in objects[:MAX_OBJECTS]}
         data = _dop_data(objects[:MAX_OBJECTS], network)
         for node in nodes:
             if node.errors():

@@ -39,8 +39,10 @@ class ExperimentError(RuntimeError):
     pass
 
 
-def _value(parm):
-    return parm.evalAsString() if parm.parmTemplate().type() == hou.parmTemplateType.String else parm.eval()
+def _value(parm, like=None):
+    """The value of ``parm``. A menu gives its index, or its name when ``like``, the lesson's value, is a name."""
+    text = parm.parmTemplate().type() == hou.parmTemplateType.String or isinstance(like, str)
+    return parm.evalAsString() if text else parm.eval()
 
 
 def _same(a, b):
@@ -200,7 +202,7 @@ class Experiment(object):
                 # COP nodes have a display flag but no render flag.
                 render = getattr(child, "isRenderFlagSet", None)
                 flags[child.name()] = (child.isDisplayFlagSet(), bool(render and render()))
-        self._saved = {"value": _value(parm), "flags": flags}
+        self._saved = {"value": _value(parm, self.spec["from"]), "flags": flags}
         if hasattr(watch, "setDisplayFlag") and not is_dop:
             watch.setDisplayFlag(True)  # plan 4.3: show the experiment's result
         if not _same(self._saved["value"], self.spec["from"]):
@@ -212,7 +214,7 @@ class Experiment(object):
         with self._lock:
             self._before = entry["states"].get(self.watch) if ready else None
             self._after = None if self._sim else self._before
-            self._observed = _value(parm)
+            self._observed = _value(parm, self.spec["from"])
             self._status = "running"
             self._serial += 1
         self._node = node
@@ -236,7 +238,7 @@ class Experiment(object):
             self._sim, self._frame = tracker, self.spec["frame"]
             tracker.follow(self._on_sim)
             return
-        if not _same(_value(parm), self.spec["from"]):
+        if not _same(_value(parm, self.spec["from"]), self.spec["from"]):
             raise ExperimentError("set %s to %s, click Reset Simulation on %s, play some frames, then start again"
                                   % (parm.path(), self.spec["from"], tracker.owner.path()))
         tracker.sample()
@@ -287,7 +289,7 @@ class Experiment(object):
             self._pdg = None
         if self._sim:
             self._sim.follow(None)
-            if self._saved is not None and not _same(_value(parm), self._saved["value"]):
+            if self._saved is not None and not _same(_value(parm, self.spec["from"]), self._saved["value"]):
                 self._sim.edited()
         if self._saved is not None:
             parm.set(self._saved["value"])
@@ -332,7 +334,7 @@ class Experiment(object):
                 return
         _, parm = self._parm()
         with self._lock:
-            self._observed = _value(parm)
+            self._observed = _value(parm, self.spec["from"])
         wants = self._sim_wants() if self._sim else "after"
         if self._sim and not self._sim_ready():
             wants = None

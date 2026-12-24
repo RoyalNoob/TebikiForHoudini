@@ -132,6 +132,19 @@ class ExperimentTests(unittest.TestCase):
         exp.restore()
         self.assertTrue(self.scatter.isDisplayFlagSet())
 
+    def test_menu_by_name(self):
+        grid = hou.node("/obj/geo1/grid1")
+        names = grid.parm("surftype").menuItems()
+        grid.parm("surftype").set(names[1])
+        spec = {"kind": "parm", "node": "grid1", "parm": "surftype", "from": names[0], "to": names[2]}
+        exp = self.X.Experiment("/obj/geo1", spec, cache=C.AttributeStateCache())
+        exp.start()
+        self.assertEqual(exp.state()["observed"], names[0])
+        grid.parm("surftype").set(2)
+        self.assertTrue(exp.state()["reached"])
+        exp.restore()
+        self.assertEqual(grid.parm("surftype").evalAsString(), names[1])
+
     def test_refuses_expression(self):
         self.scatter.parm("npts").setExpression("$F*10")
         with self.assertRaises(self.X.ExperimentError):
@@ -558,6 +571,30 @@ class DopTests(unittest.TestCase):
         self.assertIn("Solver", [d["data"] for d in states["solver"]["data"]])
         self.assertIn("Geometry", [d["data"] for d in states["rock"]["data"]])
         json.dumps(states)
+
+    def test_smoke_fields(self):
+        dop = hou.node("/obj").createNode("dopnet", "smoke")
+        smoke = dop.createNode("smokeobject", "smoke")
+        smoke.parm("uniformvoxels").set("max")
+        smoke.parm("uniformdiv").set(10)
+        smoke.parmTuple("size").set((2, 4, 2))
+        smoke.parmTuple("t").set((0, 3, 0))
+        ball = hou.node("/obj").createNode("geo").createNode("sphere")
+        ball.parmTuple("rad").set((.5, .5, .5))
+        ball.parmTuple("t").set((0, 4, 0))
+        density = ball.parent().createNode("isooffset")
+        density.setInput(0, ball)
+        density.parm("output").set("fogvolume")
+        smoke.parm("density_soppath").set(density.path())
+        smoke.setDisplayFlag(True)
+        hou.setFrame(1)
+        dop.simulation().objects()
+        (state,) = self.cache.refresh("/obj/smoke")["states"]["smoke"]["objects"]
+        self.assertEqual(state["fields"]["density"]["res"], [5, 10, 5])
+        self.assertGreater(state["fields"]["density"]["stats"]["max"][0], 0)
+        self.assertNotIn("fuel", state["fields"], "0 everywhere")
+        for got, want in zip(state["center"], (0, 4, 0)):
+            self.assertAlmostEqual(got, want, 1)
 
     def step(self, first, last):
         """Play in a session with a UI: the playbar callback samples each frame."""

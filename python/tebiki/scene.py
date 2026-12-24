@@ -108,9 +108,9 @@ def check_scene(path, les):
         elif "frame" not in exp and (isinstance(node, hou.DopNode) or experiment.solver_of(
                 network.node(exp.get("watch") or exp["node"]), node)):
             warnings.append("%s: no 'frame': the learner must play the simulation before Start works" % where)
-        elif not experiment._same(experiment._value(parm), exp["from"]):
+        elif not experiment._same(experiment._value(parm, exp["from"]), exp["from"]):
             warnings.append("%s: 'from' is %r, the scene has %r (the experiment sets 'from' first)"
-                            % (where, exp["from"], experiment._value(parm)))
+                            % (where, exp["from"], experiment._value(parm, exp["from"])))
 
     by_name = {n["name"]: n for n in ex["nodes"]}
     for i, s in enumerate(les.get("steps", [])):

@@ -73,13 +73,14 @@ One wrangle or kernel can hold most of the network. Teach it in parts, not as on
 
 ## Simulations (DOP networks and solver SOPs)
 
-`lessons/dop_simple_rbd` is an example of a DOP network, and `lessons/sop_vellum_weld` of a solver SOP. In a SOP network, a solver SOP (Vellum, Pyro, RBD Bullet, FLIP, MPM, Solver) has the simulation inside, and its experiments need a `frame` too. The points below apply to both; the last one is only for solver SOPs.
+`lessons/dop_simple_rbd` (rigid bodies), `lessons/dop_smoke_trail` (smoke) and `lessons/dop_flip_viscosity` (FLIP) are examples of DOP networks, and `lessons/sop_vellum_weld` of a solver SOP. In a SOP network, a solver SOP (Vellum, Pyro, RBD Bullet, FLIP, MPM, Solver) has the simulation inside, and its experiments need a `frame` too. The points below apply to both; the last one is only for solver SOPs.
 
 - **Choose a short simulation**: the learner plays it again for every experiment. Aim for a few seconds over the frames the lesson needs. When the real one is slow, ask the teacher for a light version (fewer pieces, larger voxels).
 - **Say "play first" in `intro`.** Tebiki never simulates, and a saved scene has nothing simulated. Say which frame to play to.
 - **Order the steps by role**: objects, merge and relationships, forces, solver. Explain what data a node attaches; the view lists it.
 - **Give each experiment a `"frame"`.** An experiment compares one frame. With `frame`, Start always works and tells the learner when to play and how far. Choose a frame where the change shows, and say in `predict` what happens there ("Frame 48 is after the first bounce").
-- **Pick parms whose effect the experiment can show**: object count, points, prims, the center of each object, attached data. A change in smoke density alone does not show.
+- **Pick parms whose effect the experiment can show**: object count, points, prims, the center and size of each object, attached data, and the range and mean of each field (such as `density`, `temperature`, `vel`). The center of smoke is where most of the density is. When the learner must see one number, name it in `predict`: a fluid lists many.
+- **Set a menu parm by name** in `from` and `to` (`"none"`), and say in `predict` which label the menu shows. A toggle is 1 or 0: say which is off. A parm with an expression, such as the particle separation of many FLIP scenes, cannot be used.
 - **Run each experiment yourself** before you write its answer: reset, play, and read the values with both parm values. Simulations often surprise.
 - **With a solver SOP, opening the view cooks the network at the current frame.** At a late frame that simulates every frame before it, and Houdini waits. Tell the learner in `intro` to open the lesson at the start frame, or after playing. An experiment compares points, prims, attribute values, and the center and size of the bounding box. Set `watch` to the node below the solver that shows the result. The view shows only the first output of a node, so explain the constraints of a Vellum node in the step.
 
@@ -91,7 +92,7 @@ One wrangle or kernel can hold most of the network. Teach it in parts, not as on
 - `question` asks for a **prediction or an explanation**, never for recall. Good: "Why does `uv` need to be computed before the deformation, not after?", "What changes if `orient` is deleted before Copy to Points?". The answer goes in `notes`.
 - Copy few exact numbers (ranges, angles, counts) from the network: no check sees them go stale. When a number matters, ask the learner to read it in the view or the parm.
 - An experiment changes one parm from its value in the scene (`from`) to `to`. `predict` names what to watch ("Do the dots keep their places?"). The parm must not have an expression or keyframes. When `node` is a control null in another group, set `"watch"` to the output node whose result the learner should observe. On a TOP network, remind the learner to cook after changing the parm. On a DOP network, see "Simulations".
-- Link the Houdini help page (`"help": "/nodes/<context>/<type>"`, such as `/nodes/sop/blast`, `/nodes/cop/noise`, `/nodes/lop/copytopoints`, `/nodes/top/wedge`, or `/nodes/dop/rbdsolver`) of each node type the first time it appears.
+- Link the Houdini help page (`"help": "/nodes/<context>/<type>"`, such as `/nodes/sop/blast`, `/nodes/cop/noise`, `/nodes/lop/copytopoints`, `/nodes/top/wedge`, or `/nodes/dop/rbdsolver`) of each node type the first time it appears. Older node types can have no help page, and `check` does not test help links: open each one.
 - Do not count steps or experiments in `intro` ("At three steps you..."): the count goes stale when a step changes.
 - Code nodes (VEX wrangles, OpenCL, Python): see "Code-heavy networks". Explain the code that is in the network; do not rewrite it or add code nodes.
 - Add network boxes or sticky notes to the network only after the teacher agrees.
