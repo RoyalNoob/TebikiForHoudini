@@ -635,7 +635,7 @@ svg text { fill: var(--ink); font-size: 11px; pointer-events: none; }
         list("Attaches data", st.data.map(d => `${dopLabel(d.data)} (${d.type}) on ${d.objects.slice(0, 5).join(", ")}` +
           (d.objects.length > 5 ? ` and ${d.objects.length - 5} more` : "")), "mov") +
         list(`Objects that pass through${st.objects.length < st.count ? ` (first ${st.objects.length})` : ""}`,
-          st.objects.map(o => o.name + (o.points !== undefined ? `: ${o.points} points, ${o.prims} prims` : "")), "muted");
+          st.objects.map(o => o.name + (o.points !== undefined ? `: ${o.points} points, ${o.prims} prims` + (o.center ? `, center (${o.center.join(", ")})` : "") : "")), "muted");
     } else if (st.kind === "lop") {
       const prim = p => `${p.path} (${p.type || "no type"})`;
       const delta = st.delta ? ` (${st.delta.prims >= 0 ? "+" : ""}${st.delta.prims})` : "";
@@ -982,6 +982,23 @@ svg text { fill: var(--ink); font-size: 11px; pointer-events: none; }
     else { const g = groups.find(x => x.id === openGroup); if (g) showGroup(g); }
   }
 
+  // The same frame of a simulation before and after: per object, only what differs.
+  function dopCompare(b, a, st) {
+    let h = `<p>Observed at ${esc(st.watch || st.node)}, frame ${esc(st.frame)}: ${esc(b.summary)} → ${esc(a.summary)}.</p>`;
+    const was = Object.fromEntries(b.objects.map(o => [o.name, o])), now = Object.fromEntries(a.objects.map(o => [o.name, o]));
+    const text = v => v === undefined ? "none" : Array.isArray(v) ? `(${v.join(", ")})` : String(v);
+    const rows = [];
+    for (const name of new Set([...Object.keys(was), ...Object.keys(now)])) {
+      if (!was[name] || !now[name]) { rows.push(`<li><code>${esc(name)}</code> ${now[name] ? "is new" : "is gone"}</li>`); continue; }
+      for (const k of ["points", "prims", "center"]) if (text(was[name][k]) !== text(now[name][k]))
+        rows.push(`<li><code>${esc(name)}</code> ${k}: ${esc(text(was[name][k]))} → <b>${esc(text(now[name][k]))}</b></li>`);
+    }
+    if (b.data.join() !== a.data.join())
+      rows.push(`<li>Attached data: ${esc(b.data.map(dopLabel).join(", ") || "none")} → <b>${esc(a.data.map(dopLabel).join(", ") || "none")}</b></li>`);
+    return h + (rows.length ? `<ul>${rows.slice(0, 8).join("")}</ul>` + (rows.length > 8 ? `<p class="muted">and ${rows.length - 8} more.</p>` : "")
+      : `<p>Object count, points, prims and centers are the same at this frame.</p>`);
+  }
+
   function showExperiment(st) {
     const box = document.getElementById("exp-state");
     const btn = info.querySelector("[data-start]");
@@ -996,7 +1013,11 @@ svg text { fill: var(--ink); font-size: 11px; pointer-events: none; }
                  : `<p>Now change ${esc(st.parm)} to ${esc(st.to)} in Houdini.</p>`;
     }
     if (st.reached || st.status === "restored") {
-      if (b.kind === "top" && a.kind === "top") {
+      if (b.kind === "dop") {
+        if (a.kind === "dop") h += dopCompare(b, a, st);
+        else if (st.status === "running")
+          h += `<p>Houdini still shows the old result. Click <b>Reset Simulation</b> on the DOP network (or go to its start frame), then play to frame <b>${esc(st.frame)}</b> and stop there.</p>`;
+      } else if (b.kind === "top" && a.kind === "top") {
         h += `<p>Observed at ${esc(st.watch || st.node)}: ${esc(b.summary)} → ${esc(a.summary)}.</p>`;
         if (st.status === "running") h += `<p>Cook the network in Houdini to see the result: Tebiki never cooks it, and updates when a cook ends.</p>`;
         if (b.added.join() !== a.added.join())
@@ -1023,7 +1044,7 @@ svg text { fill: var(--ink); font-size: 11px; pointer-events: none; }
       if (pred) h += `<p>You predicted: <i>${esc(pred)}</i>. Does it match?</p>`;
     }
     if (st.status === "running") h += `<p>When you are done, click <b>Restore</b> to put the original value back.</p>`;
-    if (st.status === "restored") h += `<p>The original values are back.</p>`;
+    if (st.status === "restored") h += `<p>The original values are back.${b.kind === "dop" ? " Reset the simulation and play it again to see their result." : ""}</p>`;
     box.innerHTML = h;
   }
 

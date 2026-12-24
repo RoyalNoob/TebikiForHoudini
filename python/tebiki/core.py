@@ -346,11 +346,30 @@ MAX_OBJECTS = 50   # ponytail: objects whose data is read per simulation; sample
 
 
 def _dop_geometry(obj):
-    """{"points", "prims"} of a DOP object's Geometry data, or {}."""
+    """{"points", "prims", "center"} of a DOP object's Geometry data, or {}. The center is that
+    of the bounding box, moved by the object's transform."""
     geo = obj.geometry("Geometry") if obj.findSubData("Geometry") is not None else None
     if geo is None:
         return {}
-    return {"points": geo.intrinsicValue("pointcount"), "prims": geo.intrinsicValue("primitivecount")}
+    result = {"points": geo.intrinsicValue("pointcount"), "prims": geo.intrinsicValue("primitivecount")}
+    if result["points"]:
+        result["center"] = [_num(round(v, 6)) for v in geo.boundingBox().center() * obj.transform()]
+    return result
+
+
+def dop_frame(node, sim):
+    """The scene frame ``sim`` is at. Simulation time is not scene time: the DOP network has a
+    start frame, an offset and a scale. Never simulates."""
+    time = hou.hscriptExpression('dopsttot("%s", %r)' % (node.dopNetNode().path(), sim.time()))
+    return round(hou.timeToFrame(time), 2)
+
+
+def dop_solve_id(sim):
+    """A number that grows each time a step of ``sim`` is solved; a cached step keeps its number.
+    -1 without objects. Never simulates."""
+    with _simulation_paused():
+        return max((int(o.record("Basic").field("uniqueid").rsplit("-", 1)[-1], 16)
+                    for o in sim.objects()), default=-1)
 
 
 def _dop_data(objects, network):
@@ -390,11 +409,7 @@ def _dop_states(network):
         sim = _dop_simulation(network)
         objects = sim.objects()
         simulated = bool(objects)
-        frame = None
-        if simulated:
-            # Simulation time is not scene time: the DOP network has a start frame, offset and scale.
-            time = hou.hscriptExpression('dopsttot("%s", %r)' % (nodes[0].dopNetNode().path(), sim.time()))
-            frame = round(hou.timeToFrame(time), 2)
+        frame = dop_frame(nodes[0], sim) if simulated else None
         geometry = {o.objid(): _dop_geometry(o) for o in objects[:MAX_OBJECTS]}
         data = _dop_data(objects[:MAX_OBJECTS], network)
         for node in nodes:

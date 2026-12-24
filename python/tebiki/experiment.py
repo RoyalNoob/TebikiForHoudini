@@ -13,6 +13,11 @@ Flow:
 On a TOP network the result exists only after the learner cooks it. The
 experiment refreshes after each PDG cook; it never cooks or generates itself.
 
+On a DOP network a new parm value counts only after the simulation restarts:
+Houdini keeps the old result at the frames already simulated. "Before" is the
+frame the learner has simulated to; "after" is the same frame, once a
+SimTracker has seen the restart. Tebiki never simulates or resets itself.
+
 Parms with an expression or keyframes are refused in v0: setting a value would
 destroy the expression, and restore would need more than one value.
 """
@@ -40,6 +45,76 @@ def _same(a, b):
     return str(a) == str(b)
 
 
+class SimTracker(object):
+    """Knows whether a DOP simulation restarted since a parm edit. One per DOP network,
+    kept after an experiment ends: its Restore is an edit too. Main thread only."""
+
+    _all = {}  # DOP network path -> SimTracker
+
+    @classmethod
+    def of(cls, node):
+        """The tracker of the DOP network that DOP node ``node`` is in."""
+        path = node.dopNetNode().path()
+        tracker = cls._all.get(path)
+        if tracker is None or not tracker._alive():
+            tracker = cls._all[path] = cls(node.dopNetNode())
+        return tracker
+
+    def __init__(self, dopnet):
+        self.dopnet = dopnet
+        self.restarted = True       # nothing edited yet: the simulation is good as it is
+        self._edit_id = -1
+        self.listener = None        # called after each frame change or reset
+        dopnet.addEventCallback((hou.nodeEventType.ParmTupleChanged,), self._on_parm)
+        if hou.isUIAvailable():
+            hou.playbar.addEventCallback(self._on_playbar)
+
+    def _alive(self):
+        try:
+            self.dopnet.path()
+            return True
+        except hou.ObjectWasDeleted:
+            if hou.isUIAvailable():
+                hou.playbar.removeEventCallback(self._on_playbar)
+            return False
+
+    def edited(self):
+        """A parm in the network changed: the simulation is out of date until it restarts."""
+        self.restarted = False
+        self._edit_id = core.dop_solve_id(self.dopnet.simulation())
+
+    def at_start(self):
+        sim = self.dopnet.simulation()   # its time is 0 at the start frame, whichever frame that is
+        return sim.time() < 0.5 * sim.timestep()
+
+    def up_to_date(self):
+        """True when the simulated state is from a run that started after the last edit."""
+        return self.restarted and core.dop_solve_id(self.dopnet.simulation()) > self._edit_id
+
+    def sample(self):
+        # Until it is solved again, the start frame still has its old state: compare the ids.
+        if not self.restarted and self.at_start():
+            self.restarted = core.dop_solve_id(self.dopnet.simulation()) > self._edit_id
+        if self.listener:
+            self.listener()
+
+    def _on_playbar(self, event_type, frame):
+        if event_type != hou.playbarEvent.FrameChanged or not self._alive():
+            return
+        # The event can come before the frame is simulated: look now (at the last frame) and later.
+        self.sample()
+        _defer(self._sample_later, THROTTLE_MS)
+
+    def _on_parm(self, parm_tuple=None, **kwargs):
+        if parm_tuple is not None and parm_tuple.name() == "resimulate":  # Reset Simulation
+            self.restarted = True
+            _defer(self._sample_later, THROTTLE_MS)
+
+    def _sample_later(self):
+        if self._alive():
+            self.sample()
+
+
 class Experiment(object):
     def __init__(self, network_path, spec, cache=None):
         if spec.get("kind") != "parm":
@@ -56,6 +131,8 @@ class Experiment(object):
         self._serial = 0
         self._refresh_pending = False
         self._node = None
+        self._sim = None               # SimTracker, on a DOP network
+        self._frame = None             # DOP: the frame to compare at
         # The node to display and count: "watch", or the experiment node. A control
         # null drives the parm; the result shows on the output node.
         self.watch = spec.get("watch") or spec["node"]
@@ -79,22 +156,22 @@ class Experiment(object):
         if watch is None:
             raise ExperimentError("watch node %r not found in %s" % (self.watch, network.path()))
         if isinstance(watch, hou.DopNode):
-            raise ExperimentError("experiments on a DOP network are not supported yet")
+            self._start_sim(watch, parm)
         flags = {}
-        for child in network.children():
+        for child in () if self._sim else network.children():  # DOP: the flags choose what is simulated
             if hasattr(child, "isDisplayFlagSet"):
                 # COP nodes have a display flag but no render flag.
                 render = getattr(child, "isRenderFlagSet", None)
                 flags[child.name()] = (child.isDisplayFlagSet(), bool(render and render()))
         self._saved = {"value": _value(parm), "flags": flags}
-        if hasattr(watch, "setDisplayFlag"):
+        if hasattr(watch, "setDisplayFlag") and not self._sim:
             watch.setDisplayFlag(True)  # plan 4.3: show the experiment's result
         if not _same(self._saved["value"], self.spec["from"]):
             parm.set(self.spec["from"])
         entry = self.cache.refresh(self.network_path)
         with self._lock:
             self._before = entry["states"].get(self.watch)
-            self._after = self._before
+            self._after = None if self._sim else self._before
             self._observed = _value(parm)
             self._status = "running"
             self._serial += 1
@@ -108,6 +185,34 @@ class Experiment(object):
             context = watch.getPDGGraphContext()
             self._pdg = (context, context.addEventHandler(self._on_pdg_cook, pdg.EventType.CookComplete))
 
+    def _start_sim(self, watch, parm):
+        """DOP: check that the simulated state can serve as "before", and follow the simulation."""
+        sim, tracker = watch.simulation(), SimTracker.of(watch)
+        if not _same(_value(parm), self.spec["from"]):
+            raise ExperimentError("set %s to %s, click Reset Simulation on %s, play some frames, then start again"
+                                  % (parm.path(), self.spec["from"], tracker.dopnet.path()))
+        tracker.sample()
+        if core.dop_solve_id(sim) < 0 or tracker.at_start():
+            raise ExperimentError("play the timeline some frames past the start, stop, then start the experiment")
+        if not tracker.up_to_date():
+            raise ExperimentError("the simulation is out of date: click Reset Simulation on %s, play some frames, "
+                                  "then start again" % tracker.dopnet.path())
+        self._sim, self._frame = tracker, core.dop_frame(watch, sim)
+        tracker.listener = self._on_sim
+
+    def _on_sim(self):
+        """The simulation moved: record "after" once, at the frame of "before"."""
+        with self._lock:
+            waiting = self._status == "running" and self._after is None
+        if waiting and self._sim_ready():
+            self._observe()
+
+    def _sim_ready(self):
+        dopnet = self._sim.dopnet
+        node = hou.node(self.network_path).node(self.watch)
+        return (node is not None and core.dop_frame(node, dopnet.simulation()) == self._frame
+                and self._sim.up_to_date())
+
     def restore(self):
         node, parm = self._parm()
         try:
@@ -118,6 +223,10 @@ class Experiment(object):
             context, handler = self._pdg
             context.removeEventHandler(handler)
             self._pdg = None
+        if self._sim:
+            self._sim.listener = None
+            if self._saved is not None and not _same(_value(parm), self._saved["value"]):
+                self._sim.edited()
         if self._saved is not None:
             parm.set(self._saved["value"])
             network = node.parent()
@@ -136,6 +245,10 @@ class Experiment(object):
     def _on_event(self, node=None, event_type=None, parm_tuple=None, **kwargs):
         if parm_tuple is not None and self.spec["parm"] not in [p.name() for p in parm_tuple]:
             return
+        if self._sim:
+            self._sim.edited()
+            with self._lock:
+                self._after = None
         self._schedule()
 
     def _on_pdg_cook(self, event=None):
@@ -156,10 +269,12 @@ class Experiment(object):
             if self._status != "running" or hou.node(self.network_path) is None:
                 return
         _, parm = self._parm()
-        entry = self.cache.refresh(self.network_path)
+        ready = not self._sim or self._sim_ready()
+        entry = self.cache.refresh(self.network_path) if ready else None
         with self._lock:
             self._observed = _value(parm)
-            self._after = entry["states"].get(self.watch)
+            if ready:
+                self._after = entry["states"].get(self.watch)
             self._serial += 1
 
     # ---- any thread --------------------------------------------------------
@@ -179,6 +294,7 @@ class Experiment(object):
                 "predict": self.spec.get("predict", ""),
                 "observed": observed,
                 "reached": reached,
+                "frame": self._frame,
                 "before": _counts(self._before),
                 "after": _counts(self._after),
             }
@@ -204,6 +320,9 @@ def _counts(state):
     if state.get("kind") == "top":
         return {"kind": "top", "summary": state["summary"], "count": state["count"],
                 "added": state["added"], "removed": state["removed"]}
+    if state.get("kind") == "dop":
+        return {"kind": "dop", "summary": state["summary"], "objects": state["objects"],
+                "data": [d["data"] for d in state["data"]]}
     if state.get("kind") == "lop":
         return {"kind": "lop", "summary": state["summary"],
                 "added": [p["path"] for p in state["added"]], "removed": state["removed"],

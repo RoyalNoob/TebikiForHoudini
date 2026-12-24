@@ -461,12 +461,98 @@ class DopTests(unittest.TestCase):
         self.assertEqual(states["rock"]["created"], ["rock"])
         self.assertEqual(states["grav"]["created"], [])
         self.assertEqual(states["grav"]["frame"], 7)
-        self.assertEqual(states["grav"]["objects"], [{"name": "rock", "points": 8, "prims": 6}])
+        (rock,) = states["grav"]["objects"]
+        self.assertEqual((rock["name"], rock["points"], rock["prims"]), ("rock", 8, 6))
+        self.assertLess(rock["center"][1], 0)   # it fell
         self.assertEqual(states["grav"]["data"],
                          [{"data": "Forces/Gravity_grav", "type": "SIM_ForceGravity", "objects": ["rock"]}])
         self.assertIn("Solver", [d["data"] for d in states["solver"]["data"]])
         self.assertIn("Geometry", [d["data"] for d in states["rock"]["data"]])
         json.dumps(states)
+
+    def step(self, first, last):
+        """Play in a session with a UI: the playbar callback samples each frame."""
+        from tebiki import experiment
+        for f in range(first, last + 1):
+            self.play(f, f)
+            experiment.SimTracker.of(self.grav).sample()
+
+    def start(self, **spec):
+        from tebiki import experiment
+        spec = dict({"kind": "parm", "node": "grav", "parm": "forcey", "from": -9.80665, "to": -2}, **spec)
+        self.grav.parm("forcey").set(spec["from"]) if not self.dop.simulation().memoryUsage() else None
+        exp = experiment.Experiment("/obj/sim", spec, cache=self.cache)
+        exp.start()
+        return exp
+
+    def assert_refused(self, words):
+        from tebiki import experiment
+        with self.assertRaises(experiment.ExperimentError) as e:
+            self.start()
+        self.assertIn(words, str(e.exception))
+
+    def test_experiment_compares_the_same_frame(self):
+        self.grav.parm("forcey").set(-9.80665)
+        self.assert_refused("play the timeline")
+        self.step(1, 1)
+        self.assert_refused("play the timeline")
+        self.step(2, 6)
+        exp = self.start()
+        self.assertTrue(self.dop.node("file_output").isDisplayFlagSet())  # flags stay
+        self.assertEqual(exp.state()["frame"], 6)
+        cooks = self.grav.cookCount()
+        self.grav.parm("forcey").set(-2)
+        self.assertTrue(exp.state()["reached"])
+        self.assertIsNone(exp.state()["after"])
+        self.assertEqual(self.grav.cookCount(), cooks)     # Tebiki did not simulate
+        self.step(4, 8)
+        self.step(6, 6)
+        self.assertIsNone(exp.state()["after"], "a replay from the middle shows the old result")
+        self.step(1, 5)
+        self.assertIsNone(exp.state()["after"])
+        self.step(6, 6)
+        state = exp.state()
+        y = [state[k]["objects"][0]["center"][1] for k in ("before", "after")]
+        self.assertAlmostEqual(y[1] / y[0], 2 / 9.80665, places=2)
+        self.step(7, 8)
+        self.assertEqual(exp.state()["after"], state["after"])   # later frames do not replace it
+        cooks = self.grav.cookCount()
+        exp.restore()
+        self.assertAlmostEqual(self.grav.parm("forcey").eval(), -9.80665, places=5)
+        self.assertEqual(self.grav.cookCount(), cooks)
+        self.assert_refused("out of date")
+        self.step(1, 4)
+        exp = self.start()
+        self.assertEqual(exp.state()["frame"], 4)
+        exp.restore()
+
+    def test_experiment_after_reset_simulation(self):
+        self.grav.parm("forcey").set(-9.80665)
+        self.step(1, 5)
+        exp = self.start()
+        self.grav.parm("forcey").set(-2)
+        self.dop.parm("resimulate").pressButton()
+        self.assertIsNone(exp.state()["after"])
+        self.step(5, 5)      # the viewport simulates from the start to the current frame
+        state = exp.state()
+        self.assertGreater(state["after"]["objects"][0]["center"][1], state["before"]["objects"][0]["center"][1])
+        self.grav.parm("forcey").set(-1)
+        self.assertIsNone(exp.state()["after"])    # another edit: the result is old again
+        exp.restore()
+
+    def test_edit_at_a_late_start_frame(self):
+        self.dop.parm("startframe").set(5)
+        self.grav.parm("forcey").set(-9.80665)
+        self.step(4, 5)
+        self.assert_refused("play the timeline")
+        self.step(6, 6)
+        exp = self.start()
+        self.assertEqual(exp.state()["frame"], 6)
+        self.step(5, 5)
+        self.grav.parm("forcey").set(-2)    # edited while at the start frame
+        self.step(5, 6)
+        self.assertIsNotNone(exp.state()["after"])
+        exp.restore()
 
     def test_cache_follows_the_simulation(self):
         self.play(1, 2)
