@@ -73,7 +73,7 @@ One wrangle or kernel can hold most of the network. Teach it in parts, not as on
 
 ## Simulations (DOP networks and solver SOPs)
 
-`lessons/dop_simple_rbd` is an example of a DOP network. In a SOP network, a solver SOP (Vellum, Pyro, RBD Bullet, FLIP, MPM, Solver) has the simulation inside, and its experiments need a `frame` too. The points below apply to both; the last one is only for solver SOPs.
+`lessons/dop_simple_rbd` is an example of a DOP network, and `lessons/sop_vellum_weld` of a solver SOP. In a SOP network, a solver SOP (Vellum, Pyro, RBD Bullet, FLIP, MPM, Solver) has the simulation inside, and its experiments need a `frame` too. The points below apply to both; the last one is only for solver SOPs.
 
 - **Choose a short simulation**: the learner plays it again for every experiment. Aim for a few seconds over the frames the lesson needs. When the real one is slow, ask the teacher for a light version (fewer pieces, larger voxels).
 - **Say "play first" in `intro`.** Tebiki never simulates, and a saved scene has nothing simulated. Say which frame to play to.
@@ -81,7 +81,7 @@ One wrangle or kernel can hold most of the network. Teach it in parts, not as on
 - **Give each experiment a `"frame"`.** An experiment compares one frame. With `frame`, Start always works and tells the learner when to play and how far. Choose a frame where the change shows, and say in `predict` what happens there ("Frame 48 is after the first bounce").
 - **Pick parms whose effect the experiment can show**: object count, points, prims, the center of each object, attached data. A change in smoke density alone does not show.
 - **Run each experiment yourself** before you write its answer: reset, play, and read the values with both parm values. Simulations often surprise.
-- **With a solver SOP, opening the view cooks the network at the current frame.** At a late frame that simulates every frame before it, and Houdini waits. Tell the learner in `intro` to open the lesson at the start frame, or after playing. An experiment compares points, prims, attribute values, and the center and size of the bounding box. Set `watch` to the node below the solver that shows the result.
+- **With a solver SOP, opening the view cooks the network at the current frame.** At a late frame that simulates every frame before it, and Houdini waits. Tell the learner in `intro` to open the lesson at the start frame, or after playing. An experiment compares points, prims, attribute values, and the center and size of the bounding box. Set `watch` to the node below the solver that shows the result. The view shows only the first output of a node, so explain the constraints of a Vellum node in the step.
 
 ## Style
 
