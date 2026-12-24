@@ -14,9 +14,11 @@ On a TOP network the result exists only after the learner cooks it. The
 experiment refreshes after each PDG cook; it never cooks or generates itself.
 
 On a DOP network a new parm value counts only after the simulation restarts:
-Houdini keeps the old result at the frames already simulated. "Before" is the
-frame the learner has simulated to; "after" is the same frame, once a
-SimTracker has seen the restart. Tebiki never simulates or resets itself.
+Houdini keeps the old result at the frames already simulated. "Before" and
+"after" are both recorded at the experiment's "frame", each when the learner
+stops there; "after" only once a SimTracker has seen the restart. Without a
+"frame", "before" is the frame the learner is at on start. Tebiki never
+simulates or resets itself.
 
 Parms with an expression or keyframes are refused in v0: setting a value would
 destroy the expression, and restore would need more than one value.
@@ -64,7 +66,8 @@ class SimTracker(object):
         self.dopnet = dopnet
         self.restarted = True       # nothing edited yet: the simulation is good as it is
         self._edit_id = -1
-        self.listener = None        # called after each frame change or reset
+        self.listener = None        # called on each sample, while an experiment runs
+        self._polling = False
         dopnet.addEventCallback((hou.nodeEventType.ParmTupleChanged,), self._on_parm)
         if hou.isUIAvailable():
             hou.playbar.addEventCallback(self._on_playbar)
@@ -101,18 +104,25 @@ class SimTracker(object):
     def _on_playbar(self, event_type, frame):
         if event_type != hou.playbarEvent.FrameChanged or not self._alive():
             return
-        # The event can come before the frame is simulated: look now (at the last frame) and later.
-        self.sample()
-        _defer(self._sample_later, THROTTLE_MS)
+        self.sample()   # a playback can pass the start frame between two polls
 
     def _on_parm(self, parm_tuple=None, **kwargs):
         if parm_tuple is not None and parm_tuple.name() == "resimulate":  # Reset Simulation
             self.restarted = True
-            _defer(self._sample_later, THROTTLE_MS)
 
-    def _sample_later(self):
-        if self._alive():
+    def follow(self, listener):
+        """Call ``listener`` on each sample until it is None. After a reset, the viewport simulates
+        when it gets to it and no event tells when it is done: so poll. A poll never simulates."""
+        self.listener = listener
+        if listener and not self._polling and hou.isUIAvailable():
+            self._polling = True
+            _defer(self._poll, THROTTLE_MS)
+
+    def _poll(self):
+        self._polling = False
+        if self.listener and self._alive():
             self.sample()
+            self.follow(self.listener)
 
 
 class Experiment(object):
@@ -168,9 +178,12 @@ class Experiment(object):
             watch.setDisplayFlag(True)  # plan 4.3: show the experiment's result
         if not _same(self._saved["value"], self.spec["from"]):
             parm.set(self.spec["from"])
+            if self._sim:
+                self._sim.edited()
+        ready = not self._sim or self._sim_ready()
         entry = self.cache.refresh(self.network_path)
         with self._lock:
-            self._before = entry["states"].get(self.watch)
+            self._before = entry["states"].get(self.watch) if ready else None
             self._after = None if self._sim else self._before
             self._observed = _value(parm)
             self._status = "running"
@@ -186,8 +199,14 @@ class Experiment(object):
             self._pdg = (context, context.addEventHandler(self._on_pdg_cook, pdg.EventType.CookComplete))
 
     def _start_sim(self, watch, parm):
-        """DOP: check that the simulated state can serve as "before", and follow the simulation."""
+        """DOP: follow the simulation. Without a "frame" to wait for, the state that is simulated
+        now must serve as "before": check it."""
         sim, tracker = watch.simulation(), SimTracker.of(watch)
+        if "frame" in self.spec:
+            tracker.sample()
+            self._sim, self._frame = tracker, self.spec["frame"]
+            tracker.follow(self._on_sim)
+            return
         if not _same(_value(parm), self.spec["from"]):
             raise ExperimentError("set %s to %s, click Reset Simulation on %s, play some frames, then start again"
                                   % (parm.path(), self.spec["from"], tracker.dopnet.path()))
@@ -198,16 +217,28 @@ class Experiment(object):
             raise ExperimentError("the simulation is out of date: click Reset Simulation on %s, play some frames, "
                                   "then start again" % tracker.dopnet.path())
         self._sim, self._frame = tracker, core.dop_frame(watch, sim)
-        tracker.listener = self._on_sim
+        tracker.follow(self._on_sim)
 
     def _on_sim(self):
-        """The simulation moved: record "after" once, at the frame of "before"."""
-        with self._lock:
-            waiting = self._status == "running" and self._after is None
-        if waiting and self._sim_ready():
+        """The simulation moved: record "before" or "after", once each, at the experiment's frame."""
+        if self._sim_wants() and self._sim_ready():
             self._observe()
 
+    def _sim_wants(self):
+        """What to record next: "before" (the parm is at "from"), "after" (it is not), or None."""
+        with self._lock:
+            if self._status != "running":
+                return None
+            at_from = _same(self._observed, self.spec["from"])
+            if self._before is None:
+                return "before" if at_from else None
+            return "after" if self._after is None and not at_from else None
+
     def _sim_ready(self):
+        # During playback the scene is a frame ahead, and reading the objects moves the
+        # simulation to it: wait until the learner stops.
+        if hou.isUIAvailable() and hou.playbar.isPlaying():
+            return False
         dopnet = self._sim.dopnet
         node = hou.node(self.network_path).node(self.watch)
         return (node is not None and core.dop_frame(node, dopnet.simulation()) == self._frame
@@ -224,7 +255,7 @@ class Experiment(object):
             context.removeEventHandler(handler)
             self._pdg = None
         if self._sim:
-            self._sim.listener = None
+            self._sim.follow(None)
             if self._saved is not None and not _same(_value(parm), self._saved["value"]):
                 self._sim.edited()
         if self._saved is not None:
@@ -269,11 +300,16 @@ class Experiment(object):
             if self._status != "running" or hou.node(self.network_path) is None:
                 return
         _, parm = self._parm()
-        ready = not self._sim or self._sim_ready()
-        entry = self.cache.refresh(self.network_path) if ready else None
         with self._lock:
             self._observed = _value(parm)
-            if ready:
+        wants = self._sim_wants() if self._sim else "after"
+        if self._sim and not self._sim_ready():
+            wants = None
+        entry = self.cache.refresh(self.network_path) if wants else None
+        with self._lock:
+            if wants == "before":
+                self._before = entry["states"].get(self.watch)
+            elif wants:
                 self._after = entry["states"].get(self.watch)
             self._serial += 1
 
@@ -282,7 +318,8 @@ class Experiment(object):
         """JSON-ready state. Never cooks."""
         with self._lock:
             reached = self._observed is not None and _near(self._observed, self.spec["from"], self.spec["to"])
-            observed = round(self._observed, 3) if isinstance(self._observed, float) else self._observed
+            # 6 digits drop the float noise of a parm, so an unchanged value equals the lesson's "from".
+            observed = float("%.6g" % self._observed) if isinstance(self._observed, float) else self._observed
             return {
                 "status": self._status,
                 "serial": self._serial,

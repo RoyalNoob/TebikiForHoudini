@@ -500,6 +500,7 @@ class DopTests(unittest.TestCase):
         exp = self.start()
         self.assertTrue(self.dop.node("file_output").isDisplayFlagSet())  # flags stay
         self.assertEqual(exp.state()["frame"], 6)
+        self.assertEqual(exp.state()["observed"], exp.state()["from"])
         cooks = self.grav.cookCount()
         self.grav.parm("forcey").set(-2)
         self.assertTrue(exp.state()["reached"])
@@ -525,6 +526,42 @@ class DopTests(unittest.TestCase):
         exp = self.start()
         self.assertEqual(exp.state()["frame"], 4)
         exp.restore()
+
+    def test_start_works_from_any_frame(self):
+        """With "frame", Start never refuses: it waits until the simulation gets there."""
+        self.grav.parm("forcey").set(-9.80665)
+        self.step(1, 1)                                   # at the start frame, as after a reset
+        exp = self.start(frame=5)
+        self.assertIsNone(exp.state()["before"])
+        self.step(2, 7)                                   # plays past the frame
+        state = exp.state()
+        self.assertEqual((state["frame"], state["after"]), (5, None))
+        self.assertIsNotNone(state["before"])
+        self.grav.parm("forcey").set(-2)
+        self.step(1, 7)
+        self.assertGreater(exp.state()["after"]["objects"][0]["center"][1],
+                           exp.state()["before"]["objects"][0]["center"][1])
+        exp.restore()
+        exp = self.start(frame=5)                         # out of date after Restore
+        self.step(5, 5)
+        self.assertIsNone(exp.state()["before"], "the old result is not a valid 'before'")
+        self.step(1, 5)
+        self.assertEqual(exp.state()["before"], state["before"])
+        exp.restore()
+
+    def test_start_sets_from_and_waits_for_it(self):
+        self.grav.parm("forcey").set(-5)
+        self.step(1, 5)
+        exp = self.start(frame=5)
+        self.assertEqual(exp.state()["observed"], exp.state()["from"])
+        self.grav.parm("forcey").set(-2)                  # too early: "before" is not recorded yet
+        self.step(1, 5)
+        self.assertIsNone(exp.state()["before"])
+        self.grav.parm("forcey").set(-9.80665)
+        self.step(1, 5)
+        self.assertIsNotNone(exp.state()["before"])
+        exp.restore()
+        self.assertEqual(self.grav.parm("forcey").eval(), -5)
 
     def test_experiment_after_reset_simulation(self):
         self.grav.parm("forcey").set(-9.80665)
@@ -553,6 +590,19 @@ class DopTests(unittest.TestCase):
         self.step(5, 6)
         self.assertIsNotNone(exp.state()["after"])
         exp.restore()
+
+    def test_scene_check_solves_only_the_start_frame(self):
+        from tebiki import scene
+        self.dop.parm("startframe").set(3)
+        hou.setFrame(10)
+        self.assertEqual(scene._check_dops(self.dop), [])
+        self.assertEqual((hou.frame(), self.dop.simulation().time()), (10, 0))
+        self.rock.parm("soppath").set("/obj/nowhere")
+        self.dop.parm("resimulate").pressButton()
+        (warning,) = scene._check_dops(self.dop)
+        self.assertIn("'rock' has cook errors", warning)
+        self.dop.createNode("file")
+        self.assertIn("not checked", scene._check_dops(self.dop)[0])
 
     def test_cache_follows_the_simulation(self):
         self.play(1, 2)

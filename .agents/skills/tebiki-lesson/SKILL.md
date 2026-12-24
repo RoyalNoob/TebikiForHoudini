@@ -71,6 +71,17 @@ One wrangle or kernel can hold most of the network. Teach it in parts, not as on
 - **OpenCL: bindings first.** Before the kernel body, one step explains what goes in and out: the `#bind` lines, or the node's binding parms when the code has none. Say which layer or attribute each name is, and whether the kernel reads it, writes it or both.
 - **Check the ranges by eye.** `check --scene` warns only when the node has no code or the range runs past its end. After any change to the code, read each range again.
 
+## Simulations (DOP networks)
+
+`lessons/dop_simple_rbd` is an example.
+
+- **Choose a short simulation**: the learner plays it again for every experiment. Aim for a few seconds over the frames the lesson needs. When the real one is slow, ask the teacher for a light version (fewer pieces, larger voxels).
+- **Say "play first" in `intro`.** Tebiki never simulates, and a saved scene has nothing simulated. Say which frame to play to.
+- **Order the steps by role**: objects, merge and relationships, forces, solver. Explain what data a node attaches; the view lists it.
+- **Give each experiment a `"frame"`.** An experiment compares one frame. With `frame`, Start always works and tells the learner when to play and how far. Choose a frame where the change shows, and say in `predict` what happens there ("Frame 48 is after the first bounce").
+- **Pick parms whose effect the experiment can show**: object count, points, prims, the center of each object, attached data. A change in smoke density alone does not show.
+- **Run each experiment yourself** before you write its answer: reset, play, and read the values with both parm values. Simulations often surprise.
+
 ## Style
 
 - Simple English: short sentences, one idea per step.
@@ -78,8 +89,8 @@ One wrangle or kernel can hold most of the network. Teach it in parts, not as on
 - Each step highlights 1 to 5 nodes. Roughly one step per 10 nodes (code nodes: see above).
 - `question` asks for a **prediction or an explanation**, never for recall. Good: "Why does `uv` need to be computed before the deformation, not after?", "What changes if `orient` is deleted before Copy to Points?". The answer goes in `notes`.
 - Copy few exact numbers (ranges, angles, counts) from the network: no check sees them go stale. When a number matters, ask the learner to read it in the view or the parm.
-- An experiment changes one parm from its value in the scene (`from`) to `to`. `predict` names what to watch ("Do the dots keep their places?"). The parm must not have an expression or keyframes. When `node` is a control null in another group, set `"watch"` to the output node whose result the learner should observe. On a TOP network, remind the learner to cook after changing the parm.
-- Link the Houdini help page (`"help": "/nodes/<context>/<type>"`, such as `/nodes/sop/blast`, `/nodes/cop/noise`, `/nodes/lop/copytopoints`, or `/nodes/top/wedge`) of each node type the first time it appears.
+- An experiment changes one parm from its value in the scene (`from`) to `to`. `predict` names what to watch ("Do the dots keep their places?"). The parm must not have an expression or keyframes. When `node` is a control null in another group, set `"watch"` to the output node whose result the learner should observe. On a TOP network, remind the learner to cook after changing the parm. On a DOP network, see "Simulations".
+- Link the Houdini help page (`"help": "/nodes/<context>/<type>"`, such as `/nodes/sop/blast`, `/nodes/cop/noise`, `/nodes/lop/copytopoints`, `/nodes/top/wedge`, or `/nodes/dop/rbdsolver`) of each node type the first time it appears.
 - Do not count steps or experiments in `intro` ("At three steps you..."): the count goes stale when a step changes.
 - Code nodes (VEX wrangles, OpenCL, Python): see "Code-heavy networks". Explain the code that is in the network; do not rewrite it or add code nodes.
 - Add network boxes or sticky notes to the network only after the teacher agrees.

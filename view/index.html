@@ -708,7 +708,7 @@ svg text { fill: var(--ink); font-size: 11px; pointer-events: none; }
     } else if (s.notes) h += md(s.notes);
     const e = s.experiment;
     if (e) {
-      h += `<div class="exp"><p><b>Experiment:</b> in Houdini, change <code>${esc(e.node)}/${esc(e.parm)}</code> from ${esc(e.from)} to ${esc(e.to)}${e.watch ? `, and watch <code>${esc(e.watch)}</code>` : ""}.</p>`;
+      h += `<div class="exp"><p><b>Experiment:</b> in Houdini, change <code>${esc(e.node)}/${esc(e.parm)}</code> from ${esc(e.from)} to ${esc(e.to)}${e.watch ? `, and watch <code>${esc(e.watch)}</code>` : ""}${e.frame !== undefined ? `. Compare at frame ${esc(e.frame)}` : ""}.</p>`;
       if (e.predict) h += `<p>${esc(e.predict)}</p>`;
       if (LIVE) {
         const running = exp.active && exp.step === index, other = exp.active && exp.step !== index;
@@ -1007,16 +1007,22 @@ svg text { fill: var(--ink); font-size: 11px; pointer-events: none; }
     const b = st.before || {}, a = st.after || {};
     const diff = (k) => (a[k] - b[k] >= 0 ? "+" : "") + (a[k] - b[k]);
     let h = `<p>Status: <b>${esc(st.status)}</b> · ${esc(st.parm)} = ${esc(st.observed)}</p>`;
-    if (st.status === "running" && !st.reached) {
+    // A simulation (st.frame): "before" is recorded when the learner's simulation gets to the frame.
+    const needBefore = st.status === "running" && st.frame !== null && st.frame !== undefined && !st.before;
+    const play = `click <b>Reset Simulation</b> on the DOP network (or go to its start frame), then play to frame <b>${esc(st.frame)}</b> and stop there. If you pass it, go back to it.`;
+    if (needBefore) {
+      h += String(st.observed) !== String(st.from) ? `<p>First set ${esc(st.parm)} back to <b>${esc(st.from)}</b>.</p>`
+        : `<p><b>1.</b> Do not change ${esc(st.parm)} yet. Tebiki records the result with ${esc(st.from)} first: ${play}</p>`;
+    } else if (st.status === "running" && !st.reached) {
       const moved = String(st.observed) !== String(st.from);
       h += moved ? `<p>You set ${esc(st.parm)} to ${esc(st.observed)}. Set it to <b>${esc(st.to)}</b> (type the value) to compare.</p>`
-                 : `<p>Now change ${esc(st.parm)} to ${esc(st.to)} in Houdini.</p>`;
+                 : `<p>${b.kind === "dop" ? `<b>2.</b> Frame ${esc(st.frame)} is recorded. ` : ""}Now change ${esc(st.parm)} to <b>${esc(st.to)}</b> in Houdini.</p>`;
     }
-    if (st.reached || st.status === "restored") {
+    if (!needBefore && (st.reached || st.status === "restored")) {
       if (b.kind === "dop") {
         if (a.kind === "dop") h += dopCompare(b, a, st);
         else if (st.status === "running")
-          h += `<p>Houdini still shows the old result. Click <b>Reset Simulation</b> on the DOP network (or go to its start frame), then play to frame <b>${esc(st.frame)}</b> and stop there.</p>`;
+          h += `<p><b>3.</b> Houdini still shows the old result: ${play}</p>`;
       } else if (b.kind === "top" && a.kind === "top") {
         h += `<p>Observed at ${esc(st.watch || st.node)}: ${esc(b.summary)} → ${esc(a.summary)}.</p>`;
         if (st.status === "running") h += `<p>Cook the network in Houdini to see the result: Tebiki never cooks it, and updates when a cook ends.</p>`;
@@ -1044,7 +1050,7 @@ svg text { fill: var(--ink); font-size: 11px; pointer-events: none; }
       if (pred) h += `<p>You predicted: <i>${esc(pred)}</i>. Does it match?</p>`;
     }
     if (st.status === "running") h += `<p>When you are done, click <b>Restore</b> to put the original value back.</p>`;
-    if (st.status === "restored") h += `<p>The original values are back.${b.kind === "dop" ? " Reset the simulation and play it again to see their result." : ""}</p>`;
+    if (st.status === "restored") h += `<p>The original values are back.${b.kind === "dop" ? " Reset the simulation to see their result." : ""}</p>`;
     box.innerHTML = h;
   }
 

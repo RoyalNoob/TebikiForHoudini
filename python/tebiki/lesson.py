@@ -181,6 +181,8 @@ def validate(lesson):
                 need(isinstance(exp.get("predict", ""), str), where + ".experiment.predict must be a string")
                 need("watch" not in exp or (isinstance(exp["watch"], str) and exp["watch"]),
                      where + ".experiment.watch must be a non-empty string")
+                need("frame" not in exp or (type(exp["frame"]) is int),
+                     where + ".experiment.frame must be a whole number")
 
     if problems:
         raise LessonError("; ".join(problems))

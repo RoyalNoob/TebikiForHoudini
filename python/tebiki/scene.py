@@ -38,6 +38,27 @@ def load_source(path, les):
     return network
 
 
+def _check_dops(network):
+    """Warnings for the DOP nodes in ``network``. A DOP node has no errors until it is solved, and
+    they can be gone a few frames later, so this solves the start frame. Only this check does
+    that: in the learner's session Tebiki never simulates."""
+    nodes = [n for n in network.children() if isinstance(n, hou.DopNode)]
+    if not nodes:
+        return []
+    if any(n.type().nameComponents()[2] in ("file", "filedata") for n in nodes):
+        return ["DOP nodes were not checked for errors: a File node could write to disk"]
+    dopnet, frame = nodes[0].dopNetNode(), hou.frame()
+    start = dopnet.parm("startframe")
+    try:
+        hou.setFrame(start.eval() if start else 1)
+        dopnet.simulation().objects()
+        # Code that does not compile is only a warning on a DOP node.
+        return ["node %r has cook %s: %s" % (n.name(), kind, "; ".join(messages)[:300])
+                for n in nodes for kind, messages in (("errors", n.errors()), ("warnings", n.warnings())) if messages]
+    finally:
+        hou.setFrame(frame)
+
+
 def check_scene(path, les):
     """Load the lesson's scene and compare the lesson with it. Return (errors, warnings).
 
@@ -71,6 +92,7 @@ def check_scene(path, les):
             pass  # reported through errors() below
         if child.errors():
             warnings.append("node %r has cook errors: %s" % (child.name(), child.errors()[0]))
+    warnings += _check_dops(network)
 
     for i, s in enumerate(les.get("steps", [])):
         exp = s.get("experiment")
@@ -83,6 +105,8 @@ def check_scene(path, les):
             errors.append("%s: parm not found" % where)
         elif parm.keyframes() or experiment._has_expression(parm):
             errors.append("%s: the parm has an expression or keyframes; the experiment cannot restore it" % where)
+        elif isinstance(node, hou.DopNode) and "frame" not in exp:
+            warnings.append("%s: no 'frame': the learner must play the simulation before Start works" % where)
         elif not experiment._same(experiment._value(parm), exp["from"]):
             warnings.append("%s: 'from' is %r, the scene has %r (the experiment sets 'from' first)"
                             % (where, exp["from"], experiment._value(parm)))
